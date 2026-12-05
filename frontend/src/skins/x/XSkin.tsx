@@ -342,18 +342,25 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
         {(site.skin_preference_status === 'saving' || site.skin_preference_status === 'error') && <p className="x-feedback" role="status">{preferenceLabel}</p>}
         <details className="x-disclosure"><summary>关于主题同步</summary><p>{preferenceLabel}。选择的主题可随账号在其他设备上使用。</p></details>
       </section>
+      {isAdmin && (me.role === 'admin' || me.role === 'owner') && <section className="x-management-settings">
+        <header><span><Icon name="shield"/></span><div><h2>管理工作台</h2><p>审核校园账号、处理举报与管理邀请</p></div></header>
+        <div className="x-management-actions">
+          <button type="button" className="x-secondary" onClick={() => go({ name: 'admin', tab: 'users' })}>账号审核</button>
+          <button type="button" className="x-secondary" onClick={() => go({ name: 'admin', tab: 'invitations' })}>学生 / 教师邀请</button>
+        </div>
+      </section>}
       <section><header><span><Icon name="shield"/></span><div><h2>账号</h2><p>{me.real_name} · {me.enrollment_year && `${me.enrollment_year} 入学 · `}{ui.roleLabel[me.role] || me.role}</p></div></header><button type="button" className="x-danger-button" onClick={() => void actions.logout()}><Icon name="logout" size={18}/>退出登录</button></section>
     </div>;
   }
 
   function BoardIndex() {
-    return data.boards.length ? <ul className="x-board-list">{data.boards.map(board => <li key={board.id}>
+    return data.boards.length ? <><div className="x-board-intro"><h2>找到你的校园空间</h2><p>选择板块浏览动态；发布时可单独选择目标板块。</p></div><ul className="x-board-list">{data.boards.map(board => <li key={board.id}>
       <button type="button" onClick={() => go({ name: 'board', board })}>
         <span className="x-group-icon"><Icon name="group" size={20}/></span>
         <span><b>{board.name}</b>{board.description && <span>{board.description}</span>}</span>
         <Icon name="back" size={18}/>
       </button>
-    </li>)}</ul> : <Empty icon="group" title="暂无板块" body=""/>;
+    </li>)}</ul></> : <Empty icon="group" title="暂无板块" body=""/>;
   }
 
   function BoardPage() {
@@ -415,11 +422,11 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
     <div className={onboarding ? 'x-shell x-onboarding-shell' : 'x-shell'}>
       <aside className="x-rail">
         <button className="x-logo" type="button" onClick={() => go({ name: 'home' })}><img src="/wfla-school-logo.png" alt="WFLA 校徽"/></button>
-        <nav aria-label="论坛导航">{navigation()}</nav>
+        <nav aria-label="论坛导航">{navigation()}{isAdmin && <button type="button" aria-label="管理后台" onClick={() => go({ name: 'admin', tab: 'users' })}><Icon name="shield"/><span>管理后台</span></button>}</nav>
         <div className="x-account-mini">{me ? <><Avatar name={forms.profile?.nickname || me.real_name} src={forms.profile?.avatar_data_url} size={40}/><div><b>{forms.profile?.nickname || me.real_name}</b><span>@{me.username}</span></div><button type="button" aria-label="设置" onClick={() => go({ name: 'settings' })}><Icon name="more" size={20}/></button></> : <button className="x-signin-mini" type="button" onClick={() => go({ name: 'profile' })}>登录</button>}</div>
       </aside>
       <main className="x-main">
-        {!onboarding && <header className="x-topbar"><h1>{pageTitle()}</h1><div><button type="button" aria-label="搜索" onClick={() => go({ name: 'search' })}><Icon name="search" size={20}/></button>{me && <><button type="button" aria-label="通知" className="x-bell-button" onClick={openNotifications}><Icon name="bell" size={20}/>{data.notifications.some(item => !item.is_read) && <i/>}</button><button type="button" aria-label="设置" onClick={() => go({ name: 'settings' })}><Icon name="settings" size={20}/></button></>}</div></header>}
+        {!onboarding && <header className="x-topbar"><h1>{pageTitle()}</h1><div><button type="button" aria-label="搜索" onClick={() => go({ name: 'search' })}><Icon name="search" size={20}/></button>{me && <><button type="button" aria-label="通知" className="x-bell-button" onClick={openNotifications}><Icon name="bell" size={20}/>{data.notifications.some(item => !item.is_read) && <i/>}</button><button type="button" aria-label="设置" onClick={() => go({ name: 'settings' })}><Icon name="settings" size={20}/></button>{isAdmin && <button type="button" className="x-mobile-admin" aria-label="管理后台" title="管理后台" onClick={() => go({ name: 'admin', tab: 'users' })}><Icon name="shield" size={20}/><span>管理</span></button>}</>}</div></header>}
         {!onboarding && ((!composing && messages.error) || messages.success) && <div className={`x-feedback x-page-feedback ${messages.error && !composing ? 'error' : ''}`}><span role={messages.error && !composing ? 'alert' : 'status'}>{(!composing && messages.error) || messages.success}</span><button type="button" className="x-secondary" aria-label="关闭提示" onClick={messages.clearMessages}>×</button></div>}
         {Body()}
       </main>
