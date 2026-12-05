@@ -3,7 +3,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
-    include: ['tests/**/*.test.ts'],
+    include: ['tests/**/*.test.ts', 'frontend/tests/**/*.test.ts'],
     globals: true,
     // SQLite/Miniflare integration suites can exceed Vitest's 5 s default
     // when the full test matrix runs concurrently on Windows CI.

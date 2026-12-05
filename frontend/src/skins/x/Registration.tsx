@@ -33,9 +33,11 @@ export function Registration({ forum }: { forum: SkinContext }) {
   const [avatarError, setAvatarError] = useState('');
   const codeInput = useRef<HTMLInputElement>(null);
   const passwordHelp = useRef<HTMLDetailsElement>(null);
-  const isTeacher = invitationCheck?.accountType === 'teacher';
+  // Never render the previous invitation's identity while a new code is checked.
+  const currentCheck = invitationCheck?.code === form.invitation_code ? invitationCheck : null;
+  const isTeacher = currentCheck?.accountType === 'teacher';
   const codeComplete = /^[a-f0-9]{32}$/.test(form.invitation_code);
-  const confirmed = Boolean(invitationCheck?.accountType);
+  const confirmed = Boolean(currentCheck?.accountType);
   const passwordChecks = passwordRequirements.map(({ label, pattern }) => ({ label, passed: pattern.test(form.password) }));
   const fields = {
     real_name: realNamePattern.test(form.real_name.trim()) ? '' : '请输入真实姓名。',
@@ -91,6 +93,8 @@ export function Registration({ forum }: { forum: SkinContext }) {
 
   return <section className="x-auth x-onboarding">
     <h1>创建校园账号</h1>
+    <p className="x-onboarding-intro">凭邀请码加入校园社区，提交资料后由管理员审核。</p>
+    <ol className="x-registration-steps" aria-label="注册步骤"><li aria-current={!confirmed ? 'step' : undefined}><span>1</span>验证邀请</li><li aria-current={confirmed ? 'step' : undefined}><span>2</span>填写资料</li><li><span>3</span>等待审核</li></ol>
     <form className="x-form x-onboarding-form" onSubmit={submit} noValidate>
       <fieldset disabled={registrationPending}>
         {confirmed ? <div className="x-invite-verified">
@@ -99,13 +103,14 @@ export function Registration({ forum }: { forum: SkinContext }) {
         </div> : <>
           <label><span>邀请码</span><input ref={codeInput} value={form.invitation_code} onChange={event => changeCode(event.target.value)} onBlur={() => setCodeBlurred(true)} autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="粘贴或输入邀请码" aria-describedby="x-invite-status" /></label>
           <div id="x-invite-status" role="status">
-            {invitationCheck?.error ? <div className="x-invite-error"><span className="x-field-error">{invitationCheck.error}</span><button className="x-secondary" type="button" onClick={actions.retryInvitation}>重新验证</button></div>
+            {currentCheck?.error ? <div className="x-invite-error"><span className="x-field-error">{currentCheck.error}</span><button className="x-secondary" type="button" onClick={actions.retryInvitation}>重新验证</button></div>
               : codeComplete ? <span className="x-progress-text">正在验证邀请码…</span>
               : form.invitation_code && (codeBlurred || /[^a-f0-9]|.{33,}/.test(form.invitation_code)) ? <span className="x-field-error">请输入完整的 32 位邀请码。</span> : null}
           </div>
           <details className="x-disclosure"><summary>如何获取邀请码</summary><p>向论坛管理员索取邀请码。老师可请管理员发放教师邀请码。</p></details>
         </>}
         {confirmed && <>
+          <p className="x-registration-identity">{isTeacher ? '教师注册无需学号。提交后将生成专属登录用户名，请在下一页复制保存。' : '学生使用八位学号登录，学号不会在社区公开展示。'}头像选填，稍后也可在设置中添加。</p>
           <div className="x-onboarding-fields">
             <div className="x-field"><label htmlFor="register-real_name"><span>真实姓名</span></label><input {...fieldAttributes('real_name')} value={form.real_name} onChange={event => changeField('real_name', event.target.value)} autoComplete="name" maxLength={realNameMaxLength} required/>{fieldError('real_name')}</div>
             {!isTeacher && <div className="x-field"><label htmlFor="register-student_number"><span>学号</span></label><input {...fieldAttributes('student_number')} value={form.student_number} onChange={event => changeField('student_number', event.target.value.replace(/\D/g, '').slice(0, 8))} inputMode="numeric" autoComplete="username" maxLength={8} placeholder="八位学号" required/>{fieldError('student_number')}</div>}
@@ -151,6 +156,7 @@ export function RegistrationReceipt({ loginName, isTeacher, onContinue }: { logi
     <div className="x-confirm-symbol" aria-hidden="true">✓</div>
     <h1>申请已提交</h1>
     <p>管理员审核通过后，即可使用{isTeacher ? '下方用户名' : '学号'}和密码登录。</p>
+    {isTeacher && <p className="x-registration-identity">请保存登录用户名；论坛昵称和真实姓名不是登录凭证。</p>}
     {isTeacher && <div className="x-form">
       <label><span>登录用户名</span><input ref={usernameInput} value={loginName} readOnly/></label>
       <button type="button" className="x-secondary" onClick={() => void copyLoginName()}>{copyStatus === '已复制' ? '已复制' : '复制用户名'}</button>
