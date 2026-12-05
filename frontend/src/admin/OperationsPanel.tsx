@@ -6,6 +6,7 @@ import { copyText } from './clipboard';
 import { ManualCopyDialog } from './ManualCopyDialog';
 
 type Notify = (tone: 'success' | 'error', message: string) => void;
+type InvitationKind = InvitationRole | 'teacher';
 type Mode = 'invitations' | 'announcements' | 'audit';
 interface AuditItem { id: string; action: string; target_type: string; target_id: string; reason: string; created_at: string; actor_real_name?: string | null; actor_username?: string | null }
 interface AdminAnnouncement extends Announcement { author_real_name: string; starts_at: string }
@@ -23,9 +24,9 @@ const ACTION_LABEL: Record<string, string> = {
 export function OperationsPanel({ mode, me, notify }: { mode: Mode; me: User; notify: Notify }) {
   const [invitations, setInvitations] = useState<InvitationItem[]>([]);
   const [ttl, setTtl] = useState(168);
-  const [invitationRole, setInvitationRole] = useState<InvitationRole>('member');
-  const invitationRoles: InvitationRole[] = me.role === 'owner' ? ['member', 'moderator', 'admin'] : ['member', 'moderator'];
-  const invitationRoleLabel: Record<InvitationRole, string> = { member: '成员邀请码', moderator: '监管者邀请码', admin: '管理员邀请码' };
+  const [invitationRole, setInvitationRole] = useState<InvitationKind>('member');
+  const invitationRoles: InvitationKind[] = me.role === 'owner' ? ['member', 'teacher', 'moderator', 'admin'] : ['member', 'teacher', 'moderator'];
+  const invitationRoleLabel: Record<InvitationKind, string> = { member: '成员邀请码', teacher: '教师邀请码', moderator: '监管者邀请码', admin: '管理员邀请码' };
   const [announcements, setAnnouncements] = useState<AdminAnnouncement[]>([]);
   const [boards, setBoards] = useState<BoardItem[]>([]);
   const [announcement, setAnnouncement] = useState({ title: '', content: '', level: 'normal', ends_at: '' });
@@ -33,17 +34,39 @@ export function OperationsPanel({ mode, me, notify }: { mode: Mode; me: User; no
   const [audit, setAudit] = useState<AuditItem[]>([]);
   const [action, setAction] = useState('');
   const [query, setQuery] = useState('');
-  const [manualCopy, setManualCopy] = useState<InvitationItem | null>(null);
+  const [manualCopy, setManualCopy] = useState<{ text: string; label: string } | null>(null);
+  const [issuing, setIssuing] = useState(false);
 
   async function run(task: () => Promise<unknown>, message: string) {
     try { await task(); notify('success', message); return true; }
     catch (error) { notify('error', error instanceof Error ? error.message : '操作失败'); return false; }
   }
   async function loadInvitations() { setInvitations((await api.get<{ items: InvitationItem[] }>('/invitations')).items); }
-  async function copyInvitation(item: InvitationItem) {
-    const result = await copyText(item.code);
-    if (result === 'copied') notify('success', '邀请码已复制，可直接发给受邀人');
-    else setManualCopy(item);
+  async function copyInvitation(item: InvitationItem, asLink = true) {
+    const url = new URL(window.location.pathname, window.location.origin);
+    url.hash = new URLSearchParams({ invite: item.code }).toString();
+    const label = asLink ? '邀请链接' : '邀请码';
+    const text = asLink ? url.href : item.code;
+    if (await copyText(text) === 'copied') notify('success', `${label}已复制`);
+    else setManualCopy({ text, label });
+  }
+  async function issueInvitation() {
+    setIssuing(true);
+    const teacher = invitationRole === 'teacher';
+    const ok = await run(async () => {
+      const { item } = await api.post<{ item: InvitationItem }>('/invitations', {
+        ttl_hours: ttl, role: teacher ? 'member' : invitationRole, account_type: teacher ? 'teacher' : 'student'
+      });
+      setInvitations(current => [{ ...item, created_at: new Date().toISOString() }, ...current]);
+    }, '邀请码已生成');
+    setIssuing(false);
+    if (ok) await loadInvitations().catch(error => notify('error', (error as Error).message));
+  }
+  async function revokeInvitation(id: string) {
+    if (!window.confirm('吊销这个邀请码？受邀人将无法用它注册。')) return;
+    if (await run(() => api.post(`/invitations/${id}/revoke`), '邀请码已吊销')) {
+      setInvitations(current => current.map(item => item.id === id ? { ...item, revoked_at: new Date().toISOString() } : item));
+    }
   }
   async function loadAnnouncements() {
     const [a, b] = await Promise.all([
@@ -59,19 +82,36 @@ export function OperationsPanel({ mode, me, notify }: { mode: Mode; me: User; no
     setAudit((await api.get<{ items: AuditItem[] }>(`/admin/audit?${params}`)).items);
   }
   useEffect(() => {
-    if (mode === 'invitations') void loadInvitations();
+    if (mode === 'invitations') void loadInvitations().catch(error => notify('error', (error as Error).message));
     else if (mode === 'announcements') void loadAnnouncements();
     else void loadAudit();
   }, [mode, action, query]);
 
   if (mode === 'invitations') {
-    const unused = invitations.filter(item => !item.used_by && !item.revoked_at && (!item.expires_at || new Date(item.expires_at).getTime() > Date.now())).length;
     return (
       <>
-        <section className="adm-invite-hero"><div><small>INVITE-ONLY ACCESS</small><h2>邀请码是进入 WFLA Wall 的唯一入口。</h2><p>使用邀请码注册后会得到所选角色，但账号仍需有权限的管理员手动激活；所有发放、注册与吊销行为都会进入审计日志。</p></div><div className="adm-invite-stats"><b>{unused}</b><span>当前可用</span></div></section>
-<section className="adm-toolbar"><label className="adm-inline-field">类型<select value={invitationRole} onChange={e => setInvitationRole(e.target.value as InvitationRole)}>{invitationRoles.map(role => <option key={role} value={role}>{invitationRoleLabel[role]}</option>)}</select></label><label className="adm-inline-field">有效期<select value={ttl} onChange={e => setTtl(Number(e.target.value))}><option value={24}>1 天</option><option value={168}>7 天</option><option value={720}>30 天</option></select></label><button type="button" className="adm-primary push" onClick={() => void run(() => api.post('/invitations', { ttl_hours: ttl, role: invitationRole }), '邀请码已生成').then(async ok => { if (ok) await loadInvitations(); })}>＋ 生成{invitationRoleLabel[invitationRole]}</button></section>
-<section className="adm-card"><header><div><small>{invitations.length} CODES</small><h3>邀请码记录</h3></div></header><div className="adm-table-wrap"><table className="adm-table"><thead><tr><th>邀请码</th><th>注册后角色</th><th>状态</th><th>有效期</th><th>创建时间</th><th>使用者</th><th /></tr></thead><tbody>{invitations.length === 0 ? <tr><td colSpan={7}><div className="adm-empty"><span>○</span><p>还没有邀请码</p></div></td></tr> : invitations.map(item => { const expired = item.expires_at && new Date(item.expires_at).getTime() <= Date.now(); const status = item.used_by ? '已使用' : item.revoked_at ? '已吊销' : expired ? '已过期' : '可用'; return <tr key={item.id}><td><code className="adm-code" title={item.code}>{item.code}</code><button type="button" className="adm-copy" title="复制完整邀请码" onClick={() => void copyInvitation(item)}>复制</button></td><td><Badge tone={item.role === 'admin' ? 'orange' : item.role === 'moderator' ? 'blue' : 'neutral'}>{invitationRoleLabel[item.role]}</Badge></td><td><Badge tone={status === '可用' ? 'green' : status === '已使用' ? 'blue' : 'neutral'}>{status}</Badge></td><td>{formatDate(item.expires_at)}</td><td>{formatDate(item.created_at)}</td><td>{item.used_by ? item.used_by.slice(0, 10) : '—'}</td><td>{status === '可用' && <button type="button" className="adm-danger-ghost" onClick={() => void run(() => api.post(`/invitations/${item.id}/revoke`), '邀请码已吊销').then(async ok => { if (ok) await loadInvitations(); })}>吊销</button>}</td></tr>; })}</tbody></table></div></section>
-        {manualCopy && <ManualCopyDialog text={manualCopy.code} label="邀请码" onClose={() => setManualCopy(null)} />}
+        <section className="adm-toolbar adm-invite-toolbar">
+          <label className="adm-inline-field">身份<select value={invitationRole} onChange={event => setInvitationRole(event.target.value as InvitationKind)}>{invitationRoles.map(role => <option key={role} value={role}>{invitationRoleLabel[role]}</option>)}</select></label>
+          <label className="adm-inline-field">有效期<select value={ttl} onChange={event => setTtl(Number(event.target.value))}><option value={24}>1 天</option><option value={168}>7 天</option><option value={720}>30 天</option></select></label>
+          <button type="button" className="adm-primary push" disabled={issuing} onClick={() => void issueInvitation()}>{issuing ? '正在生成…' : '生成邀请码'}</button>
+        </section>
+        <section className="adm-card">
+          <header><h3>邀请记录</h3></header>
+          {invitations.length === 0 ? <div className="adm-empty"><p>还没有邀请码</p></div> : <ul className="adm-invite-list">
+            {invitations.map(item => {
+              const expired = item.expires_at && new Date(item.expires_at).getTime() <= Date.now();
+              const status = item.used_by ? '已使用' : item.revoked_at ? '已吊销' : expired ? '已过期' : '可用';
+              return <li key={item.id}>
+                <div><b>{invitationRoleLabel[item.account_type === 'teacher' ? 'teacher' : item.role]}</b> <Badge tone={status === '可用' ? 'green' : 'neutral'}>{status}</Badge><p>{formatDate(item.created_at)} 创建{item.expires_at && ` · ${formatDate(item.expires_at)} 到期`}</p></div>
+                {status === '可用' && <div className="adm-invite-actions">
+                  <button type="button" className="adm-secondary" onClick={() => void copyInvitation(item)}>复制链接</button>
+                  <details><summary>更多</summary><div><button type="button" className="adm-secondary" onClick={() => void copyInvitation(item, false)}>复制邀请码</button><button type="button" className="adm-danger-ghost" onClick={() => void revokeInvitation(item.id)}>吊销</button></div></details>
+                </div>}
+              </li>;
+            })}
+          </ul>}
+        </section>
+        {manualCopy && <ManualCopyDialog text={manualCopy.text} label={manualCopy.label} onClose={() => setManualCopy(null)} />}
       </>
     );
   }

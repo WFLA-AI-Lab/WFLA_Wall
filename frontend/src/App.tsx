@@ -26,6 +26,8 @@ import type {
   GroupMember,
   ChatMessage,
   Diagnostics,
+  InvitationAccountType,
+  InvitationCheck,
   InvitationItem,
   InvitationRole,
   NewBoardFormState,
@@ -109,9 +111,9 @@ const ADMIN_TABS: { key: AdminTab; en: string; zh: string }[] = [
 const FALLBACK_SITE: SiteConfig = {
   forum_name: '世外墙 WFLA Wall',
   tagline: '世外中学校园论坛',
-  version: '0.11.1',
+  version: '0.12.0',
   api_version: 'v1',
-  skin_contract_version: 4,
+  skin_contract_version: 5,
   default_skin: 'x',
   skins: [
     { id: 'x', name: 'WFLA X', description: '响应式校园实时信息流', status: 'stable' },
@@ -135,8 +137,9 @@ function readSavedSkin(): string | null {
 }
 
 export default function App() {
-  const [view, setView] = useState<View>({ name: 'home' });
-  const [showSplash, setShowSplash] = useState(shouldShowSplash);
+  const [linkedInvitation] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('invite'));
+  const [view, setView] = useState<View>(linkedInvitation === null ? { name: 'home' } : { name: 'register' });
+  const [showSplash, setShowSplash] = useState(() => linkedInvitation === null && shouldShowSplash());
   const viewKey = view.name === 'board' ? `board:${view.board.slug}` : view.name === 'thread' ? `thread:${view.thread.id}` : view.name === 'admin' ? `admin:${view.tab}` : view.name;
   const [me, setMe] = useState<User | null>(null);
   const [providers, setProviders] = useState<Provider>({ microsoft: false, github: false });
@@ -147,6 +150,8 @@ export default function App() {
   const [skinPreferenceStatus, setSkinPreferenceStatus] = useState<SkinPreferenceStatus>('idle');
   const [boards, setBoards] = useState<Board[]>([]);
   const [threads, setThreads] = useState<Thread[]>([]);
+  const [loadedBoardSlug, setLoadedBoardSlug] = useState<string | null>(null);
+  const [boardRefresh, setBoardRefresh] = useState(0);
   const [feed, setFeed] = useState<Thread[]>([]);
   const [feedCursor, setFeedCursor] = useState<string | null>(null);
   const [feedBusy, setFeedBusy] = useState(false);
@@ -171,9 +176,35 @@ export default function App() {
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [loginPending, setLoginPending] = useState(false);
   const [regForm, setRegForm] = useState<RegisterFormState>({
-    invitation_code: '', student_number: '', password: '', real_name: '', nickname: '', avatar_data_url: null
+    invitation_code: linkedInvitation?.trim().toLowerCase() ?? '', student_number: '', password: '', real_name: '', nickname: '', avatar_data_url: null
   });
+  const [registrationPending, setRegistrationPending] = useState(false);
+  const registerInFlight = useRef(false);
+  const [invitationAttempt, setInvitationAttempt] = useState(0);
+  const invitationCode = regForm.invitation_code.trim().toLowerCase();
+  const [checkedInvitation, setCheckedInvitation] = useState<InvitationCheck | null>(null);
+  const invitationCheck = checkedInvitation?.code === invitationCode ? checkedInvitation : null;
+  function retryInvitation() {
+    setCheckedInvitation(null);
+    setInvitationAttempt(current => current + 1);
+  }
+  useEffect(() => {
+    setCheckedInvitation(null);
+    if (view.name !== 'register' || !/^[a-f0-9]{32}$/.test(invitationCode)) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      api.post<{ account_type: InvitationAccountType }>('/invitations/check', { invitation_code: invitationCode })
+        .then(data => {
+          if (!cancelled) setCheckedInvitation({ code: invitationCode, accountType: data.account_type });
+        })
+        .catch(error => {
+          if (!cancelled) setCheckedInvitation({ code: invitationCode, error: error.message });
+        });
+    }, 250);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [invitationCode, invitationAttempt, view.name]);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [profileForm, setProfileForm] = useState<ProfileFormState>({ nickname: '', avatar_data_url: null });
   const [reply, setReply] = useState('');
@@ -224,6 +255,12 @@ export default function App() {
       window.history.replaceState({}, '', window.location.pathname + (query ? `?${query}` : ''));
     }
   }, []);
+
+  useEffect(() => {
+    if (linkedInvitation !== null && view.name !== 'register' && new URLSearchParams(window.location.hash.slice(1)).has('invite')) {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    }
+  }, [linkedInvitation, view.name]);
 
   useEffect(() => {
     if (!showSplash) return;
@@ -803,10 +840,14 @@ export default function App() {
   const activeThread = view.name === 'thread' ? view.thread : null;
 
   useEffect(() => {
-    if (!activeBoard) return;
+    if (!activeBoard) { setLoadedBoardSlug(null); return; }
+    let current = true;
     api.get<{ items: Thread[] }>(`/boards/${activeBoard.slug}/threads?limit=50`)
-      .then(d => setThreads(d.items)).catch(e => setError((e as Error).message));
-  }, [activeBoard]);
+      .then(d => { if (current) setThreads(d.items); })
+      .catch(e => { if (current) { setThreads([]); setError((e as Error).message); } })
+      .finally(() => { if (current) setLoadedBoardSlug(activeBoard.slug); });
+    return () => { current = false; };
+  }, [activeBoard, boardRefresh]);
 
   useEffect(() => {
     if (!adminTab || !isStaff) return;
@@ -825,20 +866,27 @@ export default function App() {
 
   async function login(event: React.FormEvent) {
     event.preventDefault();
+    if (loginPending) return;
+    setLoginPending(true);
+    setError('');
     try {
       const d = await api.post<{ user: User }>('/login', { username, password });
-      setMe(d.user); setView({ name: 'home' }); setError(''); setSuccess('登录成功');
+      setMe(d.user);
+      setView(current => current.name === 'profile' || current.name === 'login' ? { name: 'home' } : current);
+      setSuccess('登录成功');
       setUsername(''); setPassword('');
       await loadProfile(d.user);
       await adoptAccountSkin();
       await loadForumContent();
     } catch (e) { setError((e as Error).message); }
+    finally { setLoginPending(false); }
   }
 
   async function logout() {
     await api.post('/logout').catch(() => undefined);
     setMe(null); setView({ name: 'home' }); setSuccess(''); setError('');
     setProfile(null); setProfileForm({ nickname: '', avatar_data_url: null });
+    setNewTitle(''); setNewContent(''); setComposeBoard(''); setReply(''); setChatDraft('');
     setActiveSkin(FALLBACK_SKIN_ID);
     if (!site.guest_read_enabled) {
       setBoards([]); setFeed([]); setFeedCursor(null); setAnnouncements([]);
@@ -871,28 +919,41 @@ export default function App() {
 
   async function register(event: React.FormEvent) {
     event.preventDefault();
+    if (!invitationCheck?.accountType || registerInFlight.current) return;
+    registerInFlight.current = true;
+    setRegistrationPending(true);
+    setError('');
     try {
-      await api.post('/register', regForm);
+      const { item } = await api.post<{ item: { username: string; is_teacher: boolean } }>('/register', {
+        ...regForm, student_number: invitationCheck.accountType === 'teacher' ? undefined : regForm.student_number
+      });
+      const loginName = item.is_teacher ? item.username : regForm.student_number;
+      setUsername(loginName);
       setRegForm({ invitation_code: '', student_number: '', password: '', real_name: '', nickname: '', avatar_data_url: null });
-      setSuccess('注册申请已提交，请等待管理员激活后再登录');
-      setView({ name: 'profile' }); setError('');
-    } catch (e) { setError((e as Error).message); }
+      setSuccess('');
+      setView({ name: 'registrationSubmitted', loginName, isTeacher: item.is_teacher });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      registerInFlight.current = false;
+      setRegistrationPending(false);
+    }
   }
 
   async function createThread(event: React.FormEvent) {
     event.preventDefault();
-    const slug = activeBoard?.slug ?? composeBoard;
-    if (!slug) { setError('请先选择社区空间'); return; }
+    const slug = composeBoard;
+    if (!slug) { setError('请先选择发布板块'); return false; }
     try {
       await api.post(`/boards/${slug}/threads`, { title: newTitle, content: newContent });
-      if (activeBoard) {
-        const d = await api.get<{ items: Thread[] }>(`/boards/${slug}/threads?limit=50`);
-        setThreads(d.items);
-      }
+    } catch (e) { setError((e as Error).message); return false; }
+    setNewTitle(''); setNewContent(''); setSuccess('动态已发布'); setError('');
+    setBoardRefresh(current => current + 1);
+    try {
       const page = await api.get<{ items: Thread[]; next_cursor: string | null }>('/feed?limit=20');
       setFeed(page.items); setFeedCursor(page.next_cursor);
-      setNewTitle(''); setNewContent(''); setSuccess('话题已发布'); setError('');
-    } catch (e) { setError((e as Error).message); }
+    } catch { setSuccess('动态已发布。刷新页面可查看最新列表。'); }
+    return true;
   }
 
   async function createReply(event: React.FormEvent) {
@@ -1104,7 +1165,7 @@ export default function App() {
     },
     session: { me, providers, isStaff, isAdmin, isOwner },
     data: {
-      boards, threads, feed, feedCursor, feedBusy, bookmarks, searchResults, searchResultQuery, searchBusy,
+      boards, threads, boardLoading: Boolean(activeBoard && loadedBoardSlug !== activeBoard.slug), feed, feedCursor, feedBusy, bookmarks, searchResults, searchResultQuery, searchBusy,
       posts, announcements, notifications,
       conversations, activeConversation, chatMessages, chatNextCursor, chatBusy, chatSending, chatUnreadCount,
       totalReplies,
@@ -1112,7 +1173,7 @@ export default function App() {
       announcementAnchorId: ANNOUNCEMENT_ANCHOR
     },
     forms: {
-      username, setUsername, password, setPassword, regForm, setRegForm,
+      username, setUsername, password, setPassword, loginPending, regForm, setRegForm, invitationCheck, registrationPending,
       profile, profileForm, setProfileForm,
       reply, setReply, newTitle, setNewTitle, newContent, setNewContent,
       composeBoard, setComposeBoard, searchQuery, setSearchQuery, chatDraft, setChatDraft,
@@ -1130,7 +1191,7 @@ export default function App() {
       setGroupMemberRole, updateMyGroupNickname, transferGroupOwnership, leaveGroup, dissolveGroup,
       startDirectMessage, openConversation, closeConversation,
       loadOlderMessages, sendChatMessage, deleteChatMessage, reportChatMessage, toggleChatBlock,
-      openThread, loadNotifications, login, logout, register, saveProfile,
+      openThread, loadNotifications, login, logout, register, retryInvitation, saveProfile,
       createThread, createReply, deleteThread, deletePost, submitReport, loadAdmin, saveSettings, saveSiteConfig,
       runDiagnostics, resetSettingsPassword, activateUser, setUserStatus,
       resolveReport, rejectReport, createInvitation, createAnnouncement, createBoard,

@@ -10,10 +10,10 @@
 所有版本号集中在 **`src/version.ts`**，不要在别处硬编码：
 
 ```ts
-export const APP_VERSION = '0.11.1';         // 应用（产品）版本
+export const APP_VERSION = '0.12.0';         // 应用（产品）版本
 export const API_VERSION = 'v1';             // HTTP 契约版本
-export const SCHEMA_VERSION = 17;             // 数据库结构版本（= 最高迁移序号）
-export const SKIN_CONTRACT_VERSION = 4;      // 前端皮肤契约版本
+export const SCHEMA_VERSION = 18;             // 数据库结构版本（= 最高迁移序号）
+export const SKIN_CONTRACT_VERSION = 5;      // 前端皮肤契约版本
 ```
 
 `package.json` 与 `frontend/package.json` 的 `version` 字段必须与 `APP_VERSION` 保持一致
@@ -64,11 +64,12 @@ export const SKIN_CONTRACT_VERSION = 4;      // 前端皮肤契约版本
 | `0015_claude_skin.sql` | **15** | 注册 Claude UI 皮肤到默认允许列表 |
 | `0016_group_chat_management.sql` | **16** | 用户自建群、群主/管理员、群公告与群昵称 |
 | `0017_student_registration_profile.sql` | **17** | 注册采集唯一八位学号，并同时创建昵称与头像资料 |
+| `0018_teacher_invitations.sql` | **18** | 邀请码增加教师类型，用户增加教师标记。既有邀请码默认用于学生注册 |
 
 ### 迁移铁律
 
 1. 迁移文件**只增不改**。已发布过的迁移文件一旦被线上执行过，就不再编辑它。
-2. 新迁移的文件名必须是下一个序号：`0018_xxx.sql`。
+2. 新迁移的文件名必须是下一个序号：`0019_xxx.sql`。
 3. 新增迁移后，把 `src/version.ts` 的 `SCHEMA_VERSION` 同步 +1，并更新上面的表格。
 4. 迁移应当**幂等**（用 `IF NOT EXISTS` / `ON CONFLICT DO NOTHING`），以便重复执行安全。
 5. 自托管部署的迁移命令：
@@ -84,7 +85,7 @@ npm run selfhost:migrate
 
 ## 4. 发版流程（Release Checklist）
 
-以发布 `v0.11.1` 为例：
+以发布 `v0.12.0` 为例：
 
 1. **确认版本号**：改 `src/version.ts`、`package.json`、`frontend/package.json` 三处一致。
 2. **确认迁移**：若新增了迁移，`SCHEMA_VERSION` 已同步，本文档表格已更新。
@@ -105,8 +106,8 @@ npm --prefix frontend run build
 
 ```bash
 git add -A
-git commit -m "release: v0.11.1"
-git tag -a v0.11.1 -m "WFLA Wall v0.11.1"
+git commit -m "release: v0.12.0"
+git tag -a v0.12.0 -m "WFLA Wall v0.12.0"
 git push origin main --follow-tags
 ```
 
@@ -160,7 +161,7 @@ npm run selfhost:backup
 ### 5.3 代码存档
 
 - `main` 分支 = 可发布状态；所有面向协作者的内容（README、`docs/API.md`、皮肤指南）必须同步更新。
-- 每次发版打 **附注 tag**（`git tag -a v0.11.1`），tag 就是不可变的存档点。
+- 每次发版打 **附注 tag**（`git tag -a v0.12.0`），tag 就是不可变的存档点。
 - 历史被安全重写过（如清理过泄露的密钥）之后，任何旧克隆都必须**重新克隆**，不能 merge 旧历史。
 
 ---

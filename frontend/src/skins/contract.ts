@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * WFLA Wall skin contract  (SKIN_CONTRACT_VERSION = 4)
+ * WFLA Wall skin contract  (SKIN_CONTRACT_VERSION = 5)
  * ============================================================================
  *
  * A *skin* is a whole frontend layout, not a colour theme. Two skins may
@@ -183,9 +183,12 @@ export interface ReportItem {
 }
 
 export type InvitationRole = 'member' | 'moderator' | 'admin';
+export type InvitationAccountType = 'student' | 'teacher';
+export type InvitationCheck = { code: string; accountType: InvitationAccountType; error?: never } | { code: string; accountType?: never; error: string };
 
 export interface InvitationItem {
   role: InvitationRole;
+  account_type?: InvitationAccountType;
   id: string;
   code: string;
   created_by: string | null;
@@ -271,6 +274,7 @@ export type View =
   | { name: 'home' }
   | { name: 'announcements' }
   | { name: 'community' }
+  | { name: 'boards' }
   | { name: 'profile' }
   | { name: 'bookmarks' }
   | { name: 'search' }
@@ -278,6 +282,7 @@ export type View =
   | { name: 'thread'; thread: Thread }
   | { name: 'login' }
   | { name: 'register' }
+  | { name: 'registrationSubmitted'; loginName: string; isTeacher: boolean }
   | { name: 'notifications' }
   | { name: 'settings' }
   | { name: 'admin'; tab: AdminTab };
@@ -315,6 +320,7 @@ export interface SkinSession {
 }
 
 export interface SkinData {
+  boardLoading: boolean;
   boards: Board[];
   feed: Thread[];
   feedCursor: string | null;
@@ -382,11 +388,14 @@ export type RegisterFormState = {
 
 export interface SkinForms {
   /* auth */
+  loginPending: boolean;
   username: string;
   setUsername: Setter<string>;
   password: string;
   setPassword: Setter<string>;
   regForm: RegisterFormState;
+  invitationCheck: InvitationCheck | null;
+  registrationPending: boolean;
   setRegForm: Setter<RegisterFormState>;
   profile: UserProfile | null;
   profileForm: ProfileFormState;
@@ -460,8 +469,9 @@ export interface SkinActions {
   login: (event: React.FormEvent) => Promise<void>;
   logout: () => Promise<void>;
   register: (event: React.FormEvent) => Promise<void>;
+  retryInvitation: () => void;
   saveProfile: (event: React.FormEvent) => Promise<void>;
-  createThread: (event: React.FormEvent) => Promise<void>;
+  createThread: (event: React.FormEvent) => Promise<boolean>;
   createReply: (event: React.FormEvent) => Promise<void>;
   deleteThread: (threadId: string) => Promise<void>;
   deletePost: (postId: string) => Promise<void>;
