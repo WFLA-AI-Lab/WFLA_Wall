@@ -83,6 +83,7 @@ export function UsersPanel({ me, notify }: { me: User; notify: Notify }) {
       }
     } finally { setApproving(false); }
   }
+  const canActivate = ROLE_RANK[me.role] >= ROLE_RANK.admin;
   const manageable = Boolean(detail && me.status === 'active' && detail.user.id !== me.id && ROLE_RANK[detail.user.role] < ROLE_RANK[me.role]);
 
   return (
@@ -136,7 +137,7 @@ export function UsersPanel({ me, notify }: { me: User; notify: Notify }) {
             {manageable && <div className="adm-action-block"><label className="adm-field"><span>操作原因</span><input value={reason} onChange={e => setReason(e.target.value)} placeholder="封禁、禁言或变更权限时填写" /></label>
               <div className="adm-action-row">
                 <select value="" onChange={e => { if (e.target.value) void run(() => api.post(`/users/${detail.user.id}/role`, { role: e.target.value, reason: reason || '管理后台变更角色' }), '角色已更新').then(ok => { if (ok) void refreshDetail(); }); }}><option value="">即时变更权限…</option>{(['member', 'moderator', 'admin'] as const).filter(value => ROLE_RANK[value] < ROLE_RANK[me.role]).map(value => <option key={value} value={value}>{ROLE_LABEL[value]}</option>)}</select>
-                {detail.user.status === 'pending' && <button type="button" className="adm-primary" disabled={approving} onClick={() => void approveUser(detail.user)}>{approving ? '正在激活…' : '审核并激活'}</button>}{detail.user.status !== 'active' && detail.user.status !== 'pending' && <button type="button" className="adm-secondary" onClick={() => void run(() => api.post(`/users/${detail.user.id}/status`, { status: 'active', reason }), '账号已恢复').then(ok => { if (ok) void refreshDetail(); })}>恢复</button>}
+                {canActivate && detail.user.status === 'pending' && <button type="button" className="adm-primary" disabled={approving} onClick={() => void approveUser(detail.user)}>{approving ? '正在激活…' : '审核并激活'}</button>}{detail.user.status !== 'active' && detail.user.status !== 'pending' && <button type="button" className="adm-secondary" onClick={() => void run(() => api.post(`/users/${detail.user.id}/status`, { status: 'active', reason }), '账号已恢复').then(ok => { if (ok) void refreshDetail(); })}>恢复</button>}
                 {detail.user.status === 'active' && <button type="button" className="adm-secondary" onClick={() => reason.trim().length > 1 && void run(() => api.post(`/users/${detail.user.id}/status`, { status: 'muted', reason }), '账号已禁言').then(ok => { if (ok) void refreshDetail(); })}>禁言</button>}
                 {detail.user.status !== 'banned' && <button type="button" className="adm-danger-ghost" onClick={() => reason.trim().length > 1 && void run(() => api.post(`/users/${detail.user.id}/status`, { status: 'banned', reason }), '账号已封禁').then(ok => { if (ok) void refreshDetail(); })}>封禁</button>}
                 <button type="button" className="adm-secondary" onClick={() => void run(() => api.post(`/admin/users/${detail.user.id}/sessions/revoke`), '全部会话已撤销').then(ok => { if (ok) void refreshDetail(); })}>强制退出</button>

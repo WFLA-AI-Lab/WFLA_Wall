@@ -37,14 +37,17 @@ for (const [name, Skin] of [['X', XSkin], ['Claude', ClaudeSkin]] as const) {
         expect(html).not.toContain('管理工作台');
       });
     }
-    it('offers account review and teacher invitations in admin settings', () => {
-      const html = renderToStaticMarkup(createElement(Skin, { forum: forum('admin', { name: 'settings' }) }));
-      expect(html).toContain('管理工作台');
-      expect(html).toContain('学生 / 教师邀请');
-    });
-    it('does not offer invitation management to moderators', () => {
+    for (const role of ['admin', 'owner'] as const) {
+      it(`offers account review and teacher invitations in settings for ${role}`, () => {
+        const html = renderToStaticMarkup(createElement(Skin, { forum: forum(role, { name: 'settings' }) }));
+        expect(html).toContain('账号审核');
+        expect(html).toContain('学生 / 教师邀请');
+      });
+    }
+    it('keeps general management access for moderators without registration shortcuts', () => {
       const html = renderToStaticMarkup(createElement(Skin, { forum: forum('moderator', { name: 'settings' }) }));
-      expect(html).toContain('账号审核');
+      expect(html).toContain('class="x-mobile-admin" aria-label="管理后台"');
+      expect(html).not.toContain('账号审核');
       expect(html).not.toContain('学生 / 教师邀请');
     });
     it('keeps board browsing distinct from the composer', () => {

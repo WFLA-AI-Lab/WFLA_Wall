@@ -342,7 +342,13 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
         {(site.skin_preference_status === 'saving' || site.skin_preference_status === 'error') && <p className="x-feedback" role="status">{preferenceLabel}</p>}
         <details className="x-disclosure"><summary>关于主题同步</summary><p>{preferenceLabel}。选择的主题可随账号在其他设备上使用。</p></details>
       </section>
-      {isAdmin && <section className="x-management-settings"><header><span><Icon name="shield"/></span><div><h2>管理工作台</h2><p>审核校园账号、处理举报与管理邀请</p></div></header><div className="x-management-actions"><button type="button" className="x-secondary" onClick={() => go({ name: 'admin', tab: 'users' })}>账号审核</button>{['owner', 'admin'].includes(me.role) && <button type="button" className="x-secondary" onClick={() => go({ name: 'admin', tab: 'invitations' })}>学生 / 教师邀请</button>}</div></section>}
+      {isAdmin && (me.role === 'admin' || me.role === 'owner') && <section className="x-management-settings">
+        <header><span><Icon name="shield"/></span><div><h2>管理工作台</h2><p>审核校园账号、处理举报与管理邀请</p></div></header>
+        <div className="x-management-actions">
+          <button type="button" className="x-secondary" onClick={() => go({ name: 'admin', tab: 'users' })}>账号审核</button>
+          <button type="button" className="x-secondary" onClick={() => go({ name: 'admin', tab: 'invitations' })}>学生 / 教师邀请</button>
+        </div>
+      </section>}
       <section><header><span><Icon name="shield"/></span><div><h2>账号</h2><p>{me.real_name} · {me.enrollment_year && `${me.enrollment_year} 入学 · `}{ui.roleLabel[me.role] || me.role}</p></div></header><button type="button" className="x-danger-button" onClick={() => void actions.logout()}><Icon name="logout" size={18}/>退出登录</button></section>
     </div>;
   }
