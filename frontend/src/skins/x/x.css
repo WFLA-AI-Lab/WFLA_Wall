@@ -125,8 +125,17 @@ p.x-feedback{margin:0}
 .x-board-list b{font-size:17px}
 .x-board-list button span span{font-size:15px;line-height:1.5}
 .x-rail nav button{position:relative}
+.x-board-intro{padding:24px 16px 4px}.x-board-intro h2{margin:0;font-size:23px;letter-spacing:-.025em}.x-board-intro p{margin:8px 0 0;color:var(--muted);font-size:15px;line-height:1.6}
+.x-onboarding-intro{margin:10px 0 20px;color:var(--muted);font-size:15px;line-height:1.6}
+.x-registration-steps{display:flex;justify-content:space-between;gap:8px;margin:0 0 24px;padding:0;list-style:none}.x-registration-steps li{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px}.x-registration-steps li>span{display:grid;place-items:center;width:24px;height:24px;flex:none;border:1px solid var(--form-border);border-radius:50%;font-size:12px}.x-registration-steps li[aria-current=step]{color:var(--action);font-weight:700}.x-registration-steps li[aria-current=step]>span{border-color:var(--action);background:var(--blue-soft)}
+.x-registration-identity{margin:0;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--soft);color:var(--ink);font-size:14px;line-height:1.65;overflow-wrap:anywhere}
+.x-management-actions{display:flex;flex-wrap:wrap;gap:10px}
+.x-topbar>div .x-mobile-admin{display:none}
 @media(max-width:1050px){.x-rail nav button span{display:none}.x-rail nav button{justify-content:center;min-width:52px;width:52px;height:52px;padding:0}}
 @media(max-width:680px){
+  .x-topbar>div .x-mobile-admin{display:inline-flex;align-items:center;justify-content:center;gap:4px;width:auto;min-width:64px;padding:0 6px;border-radius:10px;color:var(--action);font-size:12px;font-weight:700}
+  .x-topbar h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.x-topbar>div{flex:none;gap:0}
+  .x-registration-steps{gap:4px}.x-registration-steps li{gap:4px;font-size:12px}.x-registration-steps li>span{width:22px;height:22px}
   .x-main{padding-bottom:calc(78px + env(safe-area-inset-bottom))}
   .x-mobile-nav button{flex:1;min-width:0;min-height:44px;padding-inline:4px}
   .x-mobile-nav button span{font-size:12px}
