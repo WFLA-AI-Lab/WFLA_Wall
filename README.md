@@ -9,7 +9,7 @@
 上海市世外中学校园论坛 —— 一个**可扩展、可监管、可交接**的校园社区平台，
 自托管（Node.js + SQLite），通过内网穿透提供公网访问。
 
-Current version: **v0.11.1** ｜ API: **v1** ｜ DB schema: **17** ｜ Skin contract: **4**
+Current version: **v0.12.0** ｜ API: **v1** ｜ DB schema: **18** ｜ Skin contract: **5**
 
 ---
 
@@ -17,8 +17,8 @@ Current version: **v0.11.1** ｜ API: **v1** ｜ DB schema: **17** ｜ Skin cont
 
 ### 核心特性
 
-- **邀请制注册**：注册页采集邀请码、真实姓名、八位学号、昵称与头像；学号作为登录凭证但不公开展示，注册后为 `pending`，必须由有权限的管理员在后台**手动激活**。
-- **分级邀请权限**：owner 可发管理员邀请码，admin/owner 可发监管者或成员邀请码；不能发放同级或更高权限。
+- **邀请制注册**：学生凭邀请码、真实姓名、八位学号和昵称注册；学号作为登录凭证但不公开展示，注册后为 `pending`，必须由有权限的管理员在后台**手动激活**。
+- **分级邀请权限**：owner 可发管理员邀请码，admin/owner 可发监管者、普通成员或教师邀请码。教师邀请码免填学号，提交后会显示用于登录的用户名；教师和学生注册时均可跳过头像上传。
 - **多种登录方式**：内部账号密码、GitHub OAuth、Microsoft OAuth（第三方身份需先绑定到论坛账号）。
 - **游客可浏览**公开内容；发帖、举报、通知等需要登录。
 - **皮肤偏好跨设备同步**：登录用户在「设置」页选择整套布局皮肤并同步到账号；游客仅保存在本浏览器。
@@ -39,7 +39,7 @@ Current version: **v0.11.1** ｜ API: **v1** ｜ DB schema: **17** ｜ Skin cont
 | HTML 净化 | sanitize-html | Markdown 渲染后再做白名单净化 |
 | 测试 | Vitest + Miniflare | 单元 / 集成测试 |
 | 前端 | React 19 + TypeScript + Vite | 单页应用；论坛皮肤 + 独立管理后台 |
-| 前端架构 | 容器 / 皮肤分离（Skin Contract v2） | 换皮肤 = 换整套布局，状态与请求完全复用；管理后台独立于皮肤 |
+| 前端架构 | 容器 / 皮肤分离（Skin Contract v5） | 换皮肤 = 换整套布局，状态与请求完全复用；管理后台独立于皮肤 |
 | 反向代理（可选） | Caddy | 自动 HTTPS 证书 |
 
 > 早期曾评估 Cloudflare Workers / Pages / D1，现行发布形态为**自托管 Node + SQLite**
@@ -130,10 +130,10 @@ Windows 服务器上推荐使用仓库内的一键脚本：`scripts/一键配置
 版本号唯一来源是 `src/version.ts`：
 
 ```ts
-APP_VERSION        = '0.11.1'  // 应用版本
+APP_VERSION        = '0.12.0'  // 应用版本
 API_VERSION        = 'v1'      // HTTP 契约版本
-SCHEMA_VERSION = 17        // 数据库结构版本（= 最高迁移序号）
-SKIN_CONTRACT_VERSION = 4      // 前端皮肤契约版本
+SCHEMA_VERSION = 18        // 数据库结构版本（= 最高迁移序号）
+SKIN_CONTRACT_VERSION = 5      // 前端皮肤契约版本
 ```
 
 发版流程、迁移对应表、备份与存档约定见 [`docs/RELEASE_AND_ARCHIVE.md`](docs/RELEASE_AND_ARCHIVE.md)。
@@ -180,8 +180,10 @@ self-hosted (Node.js + SQLite) with tunnel-based public access, built around
 
 - **Invite-only registration** — one-time codes with optional expiry and a target role
   (`member`, `moderator`, or `admin`); every new account is `pending` and must be
-  **manually activated by an eligible admin**. Owner issues admin invites; admins
-  may issue moderator/member invites, never peer-or-higher roles.
+  **manually activated by an eligible admin**. Owners can issue admin invites.
+  Admins can issue moderator, student member, and teacher member invites. Teachers
+  register without a student number and sign in with the generated username.
+  Avatar upload is optional for students and teachers.
 - **Multiple sign-in methods** — internal username/password, GitHub OAuth and
   Microsoft OAuth (third-party identities must be linked to a forum account first).
 - **Guests can browse** public content; posting, reporting and notifications need an account.
@@ -209,7 +211,7 @@ self-hosted (Node.js + SQLite) with tunnel-based public access, built around
 | HTML sanitising | sanitize-html | Whitelist after Markdown rendering |
 | Tests | Vitest + Miniflare | Unit / integration |
 | Frontend | React 19 + TypeScript + Vite | Single-page app |
-| Frontend architecture | Container / skin split (Skin Contract v2) | A skin replaces the whole layout; state and requests are shared |
+| Frontend architecture | Container / skin split (Skin Contract v5) | A skin replaces the whole layout; state and requests are shared |
 | Reverse proxy (optional) | Caddy | Automatic HTTPS certificates |
 
 > The very first design evaluated Cloudflare Workers / Pages / D1. The current
@@ -303,10 +305,10 @@ See [`docs/FRONTEND_SKIN_GUIDE.md`](docs/FRONTEND_SKIN_GUIDE.md) (Chinese).
 Single source of truth is `src/version.ts`:
 
 ```ts
-APP_VERSION           = '0.11.1'
+APP_VERSION           = '0.12.0'
 API_VERSION           = 'v1'
-SCHEMA_VERSION = 17
-SKIN_CONTRACT_VERSION = 4
+SCHEMA_VERSION = 18
+SKIN_CONTRACT_VERSION = 5
 ```
 
 Release flow, migration table and backup rules:

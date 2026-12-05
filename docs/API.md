@@ -1,6 +1,6 @@
 # WFLA Wall API 接口文档
 
-> 适用版本：**v0.11.1** ｜ API 版本：**v1** ｜ 皮肤契约：**4** ｜ 数据库结构：**17**
+> 适用版本：**v0.12.0** ｜ API 版本：**v1** ｜ 皮肤契约：**5** ｜ 数据库结构：**18**
 
 本文件是给前端 / 移动端 / 第三方集成开发者看的接口契约。所有接口都挂在基础路径
 `/api/v1` 之下；若站点公开地址是 `https://wflawall.zh.kg`，则完整地址是
@@ -72,9 +72,9 @@
 {
   "status": "ok",
   "time": "2026-10-25T04:00:00.000Z",
-  "version": "0.11.1",
+  "version": "0.12.0",
   "api_version": "v1",
-  "schema_version": 17
+  "schema_version": 18
 }
 ```
 
@@ -86,9 +86,9 @@
 {
   "forum_name": "世外墙 WFLA Wall",
   "tagline": "世外中学校园论坛",
-  "version": "0.11.1",
+  "version": "0.12.0",
   "api_version": "v1",
-  "skin_contract_version": 4,
+  "skin_contract_version": 5,
   "default_skin": "x",
   "skins": [
     { "id": "x", "name": "WFLA X", "description": "...", "status": "stable" }
@@ -123,7 +123,7 @@
 { "username": "20260001", "password": "**********" }
 ```
 
-`username` 接受新注册用户的八位学号，也兼容既有账号的用户名。
+`username` 接受八位学号、教师注册后获得的用户名，以及既有账号的用户名。
 
 响应 `200`：
 
@@ -304,27 +304,33 @@
 }
 ```
 
-- `student_number`：8 位数字，前 4 位为入学年份；可作为登录凭证且全站唯一，但不会充当公开用户名。
+- `student_number`：普通邀请码要求 8 位学号，前 4 位为入学年份。学号全站唯一，可用于登录，不会公开。教师邀请码无需学号，使用响应中的 `username` 登录。
 - `nickname`：1–24 个中英文字符、数字或常用符号。
-- `avatar_data_url`：必填，支持 PNG / JPEG / WebP，处理后不超过 256KB。
+- `avatar_data_url`：选填，可省略或传 `null`；如提供，支持 PNG / JPEG / WebP，处理后不超过 256KB。
 - 学号不会进入公开用户资料；公开展示仍使用真实姓名、入学年份、昵称和头像。
 
 响应 `201`：
 
 ```json
-{ "item": { "id": "…", "username": "wfla_…", "student_number": "20260001", "real_name": "张三", "enrollment_year": "2026", "nickname": "小张", "avatar_data_url": "data:image/png;base64,...", "role": "member", "status": "pending" } }
+{ "item": { "id": "…", "username": "wfla_…", "student_number": "20260001", "real_name": "张三", "enrollment_year": "2026", "nickname": "小张", "avatar_data_url": "data:image/png;base64,...", "is_teacher": false, "role": "member", "status": "pending" } }
 ```
+
+### `POST /invitations/check` — 无需认证
+
+发送 `{ "invitation_code": "…" }`。有效且未使用的邀请码返回 `{ "account_type": "student" }` 或 `{ "account_type": "teacher" }`；检查不会消耗邀请码。
 
 ### `POST /invitations` — 需要 `admin`
 
 生成邀请码。请求（可选）：
 
 ```json
-{ "ttl_hours": 168, "role": "moderator" }
+{ "ttl_hours": 168, "role": "member", "account_type": "teacher" }
 ```
 
 `role` ∈ `member | moderator | admin`，默认 `member`。owner 可发放管理员邀请码；admin/owner 可发放监管者或成员邀请码；不能发放同级或更高权限邀请码。
 
+
+`account_type` 默认 `student`。设置为 `teacher` 时，`role` 必须为 `member`，教师身份不改变社区权限。
 
 `ttl_hours` 取值 1–720（最长 30 天），默认 168 小时（7 天）。
 

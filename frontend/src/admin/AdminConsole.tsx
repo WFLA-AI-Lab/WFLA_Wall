@@ -66,7 +66,7 @@ export default function AdminConsole({ me, site, initialTab = 'overview', onExit
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<{ tone: 'success' | 'error'; message: string } | null>(null);
   const isOwner = me.role === 'owner';
-  const sections = NAV.filter(item => !item.ownerOnly || isOwner);
+  const sections = NAV.filter(item => (!item.ownerOnly || isOwner) && (item.id !== 'invitations' || me.role !== 'moderator'));
 
   useEffect(() => {
     if (section !== 'overview') return;

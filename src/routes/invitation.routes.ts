@@ -15,11 +15,13 @@ import {
 } from '../core/validation';
 
 type InvitationRole = 'member' | 'moderator' | 'admin';
+type AccountType = 'student' | 'teacher';
 
 interface InvitationRow {
   id: string;
   code: string;
   role: InvitationRole;
+  account_type: AccountType;
   created_by: string | null;
   used_by: string | null;
   expires_at: string | null;
@@ -47,6 +49,18 @@ function assertCanApprove(actor: SessionUser, role: InvitationRole): void {
   }
 }
 
+async function availableInvitation(env: Env, value: unknown) {
+  const code = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (!/^[a-f0-9]{32}$/.test(code)) throw badRequest('邀请码无效');
+  const invitation = await env.DB.prepare(
+    `SELECT id, role, account_type FROM invitations
+      WHERE code = ? AND used_by IS NULL AND revoked_at IS NULL
+        AND (expires_at IS NULL OR expires_at > ?)`
+  ).bind(code, nowIso()).first<Pick<InvitationRow, 'id' | 'role' | 'account_type'>>();
+  if (!invitation) throw badRequest('邀请码不存在、已使用、已吊销或已过期');
+  return invitation;
+}
+
 export const invitationRoutes = new Hono<{ Bindings: Env }>();
 
 invitationRoutes.post('/invitations', async c => {
@@ -54,6 +68,9 @@ invitationRoutes.post('/invitations', async c => {
   requireRole(actor, 'admin');
   const body = await c.req.json().catch(() => ({}));
   const role = invitationRole(body?.role);
+  const accountType = body?.account_type ?? 'student';
+  if (accountType !== 'student' && accountType !== 'teacher') throw badRequest('邀请码身份类型无效');
+  if (accountType === 'teacher' && role !== 'member') throw badRequest('教师邀请码只能授予成员权限');
   assertCanIssue(actor, role);
   const ttlHours = Number(body?.ttl_hours ?? 168);
   if (!Number.isInteger(ttlHours) || ttlHours < 1 || ttlHours > 24 * 30) throw badRequest('邀请有效期必须在 1 小时到 30 天之间');
@@ -62,10 +79,10 @@ invitationRoutes.post('/invitations', async c => {
   const timestamp = nowIso();
   const expiresAt = new Date(Date.now() + ttlHours * 3600 * 1000).toISOString();
   await c.env.DB.prepare(
-    'INSERT INTO invitations (id, code, role, created_by, used_by, expires_at, created_at) VALUES (?, ?, ?, ?, NULL, ?, ?)'
-  ).bind(id, code, role, actor.id, expiresAt, timestamp).run();
-  await insertAudit(c.env, actor.id, 'invitation.create', 'invitation', id, 'admin issued invitation', { ttl_hours: ttlHours, role });
-  return c.json({ item: { id, code, role, expires_at: expiresAt, used: false } }, 201);
+    'INSERT INTO invitations (id, code, role, account_type, created_by, used_by, expires_at, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)'
+  ).bind(id, code, role, accountType, actor.id, expiresAt, timestamp).run();
+  await insertAudit(c.env, actor.id, 'invitation.create', 'invitation', id, 'admin issued invitation', { ttl_hours: ttlHours, role, account_type: accountType });
+  return c.json({ item: { id, code, role, account_type: accountType, expires_at: expiresAt, used: false } }, 201);
 });
 
 invitationRoutes.get('/invitations', async c => {
@@ -74,7 +91,7 @@ invitationRoutes.get('/invitations', async c => {
   const visibleRoles = INVITATION_ROLES.filter(role => ROLE_RANK[role] < ROLE_RANK[actor.role]);
   const placeholders = visibleRoles.map(() => '?').join(', ');
   const rows = await c.env.DB.prepare(
-    `SELECT id, code, role, created_by, used_by, expires_at, revoked_by, revoked_at, created_at
+    `SELECT id, code, role, account_type, created_by, used_by, expires_at, revoked_by, revoked_at, created_at
        FROM invitations
       WHERE role IN (${placeholders})
       ORDER BY created_at DESC LIMIT 200`
@@ -82,48 +99,50 @@ invitationRoutes.get('/invitations', async c => {
   return c.json({ items: rows.results ?? [] });
 });
 
+invitationRoutes.post('/invitations/check', async c => {
+  const body = await c.req.json().catch(() => null);
+  const invitation = await availableInvitation(c.env, body?.invitation_code);
+  return c.json({ account_type: invitation.account_type });
+});
+
 invitationRoutes.post('/register', async c => {
   const body = await c.req.json().catch(() => null);
+  const invitation = await availableInvitation(c.env, body?.invitation_code);
+  const isTeacher = invitation.account_type === 'teacher';
   const password = passwordSchema.parse(body?.password);
   const realName = realNameSchema.parse(body?.real_name);
-  const studentNumber = studentNumberSchema.parse(body?.student_number);
+  const studentNumber = isTeacher ? null : studentNumberSchema.parse(body?.student_number);
   const nickname = nicknameSchema.parse(body?.nickname);
-  const avatarDataUrl = avatarDataUrlSchema.parse(body?.avatar_data_url);
-  const enrollmentYear = studentNumber.slice(0, 4);
-  const code = String(body?.invitation_code ?? '').trim();
-  if (!/^[a-f0-9]{32}$/.test(code)) throw badRequest('邀请码无效');
-  const invitation = await c.env.DB.prepare(
-    'SELECT id, role, used_by, expires_at, revoked_at FROM invitations WHERE code = ?'
-  ).bind(code).first<InvitationRow>();
-  if (!invitation || invitation.used_by || invitation.revoked_at || (invitation.expires_at && new Date(invitation.expires_at).getTime() <= Date.now())) {
-    throw badRequest('邀请码不存在、已使用或已过期');
+  const avatarDataUrl = avatarDataUrlSchema.nullish().parse(body?.avatar_data_url) ?? null;
+  const enrollmentYear = studentNumber?.slice(0, 4) ?? '';
+  if (studentNumber !== null) {
+    const existing = await c.env.DB.prepare(
+      'SELECT 1 FROM users WHERE student_number = ? LIMIT 1'
+    ).bind(studentNumber).first();
+    if (existing) throw badRequest('该学号已注册');
   }
-  const existing = await c.env.DB.prepare(
-    'SELECT 1 FROM users WHERE student_number = ? LIMIT 1'
-  ).bind(studentNumber).first();
-  if (existing) throw badRequest('该学号已注册');
   const id = createId();
-  const username = `wfla_${id.replaceAll('-', '').slice(0, 16)}`;
-  const timestamp = nowIso();
+  const username = `${isTeacher ? 'teacher' : 'wfla'}_${id.replaceAll('-', '').slice(0, 16)}`;
   const role = invitationRole(invitation.role);
   const passwordHash = await bcrypt.hash(password, 12);
-  // The insert and the conditional claim run in one transaction. The second
-  // registrant's claim updates zero rows and its user insert is rolled back.
+  const timestamp = nowIso();
+  // A code consumed, revoked, or expired since validation creates no user or profile.
   await c.env.DB.batch([
     c.env.DB.prepare(
       `INSERT INTO users
-         (id, username, password_hash, real_name, enrollment_year, role, status, created_at, updated_at, student_number)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`
-    ).bind(id, username, passwordHash, realName, enrollmentYear, role, timestamp, timestamp, studentNumber),
+         (id, username, password_hash, real_name, enrollment_year, role, status, created_at, updated_at, student_number, is_teacher)
+       SELECT ?, ?, ?, ?, ?, role, 'pending', ?, ?, ?, ? FROM invitations
+        WHERE id = ? AND used_by IS NULL AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`
+    ).bind(id, username, passwordHash, realName, enrollmentYear, timestamp, timestamp, studentNumber, isTeacher ? 1 : 0, invitation.id, timestamp),
     c.env.DB.prepare(
       `INSERT INTO user_profiles (user_id, nickname, avatar_data_url, updated_at)
-       VALUES (?, ?, ?, ?)`
-    ).bind(id, nickname, avatarDataUrl, timestamp),
-    c.env.DB.prepare('UPDATE invitations SET used_by = ? WHERE id = ? AND used_by IS NULL AND revoked_at IS NULL').bind(id, invitation.id)
+       SELECT id, ?, ?, ? FROM users WHERE id = ?`
+    ).bind(nickname, avatarDataUrl, timestamp, id),
+    c.env.DB.prepare('UPDATE invitations SET used_by = ? WHERE id = ? AND EXISTS (SELECT 1 FROM users WHERE id = ?)').bind(id, invitation.id, id)
   ]);
   const claimed = await c.env.DB.prepare('SELECT used_by FROM invitations WHERE id = ?').bind(invitation.id).first<{ used_by: string | null }>();
-  if (claimed?.used_by !== id) throw badRequest('邀请码已被使用，请重新获取');
-  await insertAudit(c.env, null, 'invitation.register', 'user', id, 'invitation registration pending approval', { invitation_id: invitation.id, proposed_role: role });
+  if (claimed?.used_by !== id) throw badRequest('邀请码已使用、已吊销或已过期，请重新获取');
+  await insertAudit(c.env, null, 'invitation.register', 'user', id, 'invitation registration pending approval', { invitation_id: invitation.id, proposed_role: role, account_type: invitation.account_type });
   return c.json({
     item: {
       id,
@@ -133,6 +152,7 @@ invitationRoutes.post('/register', async c => {
       enrollment_year: enrollmentYear,
       nickname,
       avatar_data_url: avatarDataUrl,
+      is_teacher: isTeacher,
       role,
       status: 'pending'
     }

@@ -1,6 +1,8 @@
 # 前端皮肤（Skin）开发指南
 
-> 皮肤契约版本：**4** ｜ 对应 `SKIN_CONTRACT_VERSION`（`src/version.ts`）
+> 皮肤契约版本：**5** ｜ 对应 `SKIN_CONTRACT_VERSION`（`src/version.ts`）
+
+从 v4 升级时，皮肤需要处理 `boards` 和 `registrationSubmitted` 视图。`actions.createThread` 返回 `Promise<boolean>`，发布成功时返回 `true`。
 
 WFLA Wall 的前端被刻意拆成两层：**容器（container）** 与 **皮肤（skin）**。
 

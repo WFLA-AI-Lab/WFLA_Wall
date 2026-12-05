@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Board, ChatUser, NotificationItem, SkinContext, Thread, View } from '../contract';
+import { Registration, RegistrationReceipt } from './Registration';
 import './x.css';
 
 type IconName = 'home' | 'notice' | 'community' | 'user' | 'search' | 'settings' | 'bell' | 'bookmark' | 'reply' | 'heart' | 'more' | 'back' | 'send' | 'group' | 'edit' | 'shield' | 'logout' | 'trash';
@@ -40,13 +41,17 @@ function Avatar({ name, src, size = 44 }: { name?: string; src?: string | null; 
 }
 
 function Empty({ icon, title, body }: { icon: IconName; title: string; body: string }) {
-  return <div className="x-empty"><span><Icon name={icon} size={28}/></span><h2>{title}</h2><p>{body}</p></div>;
+  return <div className="x-empty"><span><Icon name={icon} size={28}/></span><h2>{title}</h2>{body && <p>{body}</p>}</div>;
 }
 
 export default function XSkin({ forum }: { forum: SkinContext }) {
   const { site, session, data, forms, messages, actions, view, setView, helpers, ui } = forum;
   const { me, providers, isAdmin, isStaff } = session;
   const [profileTab, setProfileTab] = useState<'posts' | 'saved'>('posts');
+  const [composeLocation, setComposeLocation] = useState<string | null>(null);
+  const [posting, setPosting] = useState(false);
+  const postingRef = useRef(false);
+  const composeTitle = useRef<HTMLInputElement>(null);
   const [groupDialog, setGroupDialog] = useState<'create' | 'info' | null>(null);
   const [groupName, setGroupName] = useState('');
   const [groupDescription, setGroupDescription] = useState('');
@@ -81,21 +86,18 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
     messages.clearMessages();
   }
 
-  function nav(next: View) {
-    return (event: React.MouseEvent) => { event.preventDefault(); go(next); };
-  }
-
   function pageTitle() {
-    if (view.name === 'home') return '首页';
+    if (view.name === 'home') return '校园动态';
     if (view.name === 'announcements') return '公告';
-    if (view.name === 'community') return '社区';
-    if (view.name === 'profile' || view.name === 'bookmarks' || view.name === 'login') return me ? '用户' : '登录';
+    if (view.name === 'community') return '消息';
+    if (view.name === 'boards') return '板块';
+    if (view.name === 'profile' || view.name === 'bookmarks' || view.name === 'login') return me ? '我的' : '登录';
     if (view.name === 'settings') return '设置';
     if (view.name === 'notifications') return '通知';
     if (view.name === 'search') return '搜索';
     if (view.name === 'board') return view.board.name;
     if (view.name === 'thread') return '动态';
-    if (view.name === 'register') return '注册';
+    if (view.name === 'register' || view.name === 'registrationSubmitted') return '注册';
     return 'WFLA';
   }
 
@@ -113,21 +115,18 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
   }
 
   function AuthPanel() {
-    return <section className="x-auth">
-      <div className="x-auth-brand">W</div>
-      <p className="x-eyebrow">WFLA MEMBER ACCESS</p>
-      <h1>登录校园社区</h1>
-      <p className="x-muted">使用已获准进入论坛的账号继续。</p>
+    return <section className="x-auth x-onboarding">
+      <h1>登录{site.forum_name}</h1>
       <form onSubmit={actions.login} className="x-form">
-        <label><span>学号 / 用户名</span><input value={forms.username} onChange={event => forms.setUsername(event.target.value)} autoComplete="username" required placeholder="八位学号或已有用户名"/></label>
-        <label><span>密码</span><input type="password" value={forms.password} onChange={event => forms.setPassword(event.target.value)} autoComplete="current-password" required placeholder="Password"/></label>
-        <button className="x-primary" type="submit">登录</button>
+        <label><span>学号或用户名</span><input value={forms.username} onChange={event => forms.setUsername(event.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required/></label>
+        <label><span>密码</span><input type="password" value={forms.password} onChange={event => forms.setPassword(event.target.value)} autoComplete="current-password" required/></label>
+        <button className="x-primary" type="submit" disabled={forms.loginPending}>{forms.loginPending ? '正在登录…' : '登录'}</button>
       </form>
       {(providers.microsoft || providers.github) && <div className="x-auth-providers">
         {providers.microsoft && <a href={`${site.api_origin}/api/v1/auth/microsoft/login`}>Microsoft 登录</a>}
         {providers.github && <a href={`${site.api_origin}/api/v1/auth/github/login`}>GitHub 登录</a>}
       </div>}
-      {site.registration_enabled && <button className="x-text-button" type="button" onClick={() => go({ name: 'register' })}>持有邀请码？创建账号</button>}
+      {site.registration_enabled && <button className="x-text-button" type="button" onClick={() => go({ name: 'register' })}>使用邀请码注册</button>}
     </section>;
   }
 
@@ -142,14 +141,12 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
       <div className="x-post-content">
         <header>
           <b>{name}</b>{verified && <span className="x-verified" title="认证账号"><Icon name="shield" size={15}/></span>}
-          <span>@{thread.author?.username || 'wfla'} · {helpers.formatDate(thread.created_at)}</span>
+          <time dateTime={thread.created_at}>{helpers.formatDate(thread.created_at)}</time>
           {thread.is_pinned && <em>置顶</em>}
         </header>
-        <button type="button" className="x-post-open" onClick={() => void actions.openThread(thread.id)}>
-          {thread.board && <small>{thread.board.name}</small>}
-          <h2>{thread.title}</h2>
-          {thread.preview_html && <div className="x-post-preview" dangerouslySetInnerHTML={{ __html: thread.preview_html }}/>}
-        </button>
+        {thread.board && <div className="x-post-board">{thread.board.name}</div>}
+        <h2 className="x-post-title"><button type="button" className="x-post-open" onClick={() => void actions.openThread(thread.id)}>{thread.title}</button></h2>
+        {thread.preview_html && <div className="x-post-preview" dangerouslySetInnerHTML={{ __html: thread.preview_html }}/>}
         <footer>
           <button type="button" onClick={() => void actions.openThread(thread.id)} aria-label="查看回复"><Icon name="reply" size={19}/><span>{thread.reply_count}</span></button>
           <button type="button" className={thread.liked_by_me ? 'liked' : ''} aria-pressed={thread.liked_by_me} onClick={() => void actions.likeThread(thread.id)} aria-label={`${thread.liked_by_me ? '取消点赞' : '点赞'}，当前 ${thread.like_count} 个赞`}><Icon name="heart" size={19}/><span>{thread.like_count}</span></button>
@@ -166,26 +163,47 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
     return <>{items.map(item => FeedCard({ thread: item }))}</>;
   }
 
+  function openComposer(board?: Board) {
+    const hasDraft = Boolean(forms.newTitle || forms.newContent);
+    if (!hasDraft || !forms.composeBoard) forms.setComposeBoard(board?.slug ?? (data.boards.length === 1 ? data.boards[0].slug : ''));
+    setComposeLocation(board?.slug ?? '');
+    if (!board && view.name !== 'home') go({ name: 'home' });
+    requestAnimationFrame(() => composeTitle.current?.focus());
+  }
+
+  async function publish(event: React.FormEvent) {
+    event.preventDefault();
+    if (postingRef.current) return;
+    postingRef.current = true;
+    setPosting(true);
+    try {
+      if (await actions.createThread(event)) setComposeLocation(null);
+    } finally {
+      postingRef.current = false;
+      setPosting(false);
+    }
+  }
+
   function Composer({ board }: { board?: Board }) {
-    if (!me) return <button type="button" className="x-guest-compose" onClick={() => go({ name: 'profile' })}><Avatar name="W" size={40}/><span>登录后分享校园动态</span><b>登录</b></button>;
-    if (!data.boards.length) return <div className="x-soft-note">社区板块建立后即可发布动态。</div>;
-    return <form className="x-composer" onSubmit={actions.createThread}>
-      <Avatar name={forms.profile?.nickname || me.real_name} src={forms.profile?.avatar_data_url}/>
-      <div>
-        {!board && <select aria-label="发布到" value={forms.composeBoard} onChange={event => forms.setComposeBoard(event.target.value)} required><option value="">选择发布位置</option>{data.boards.map(item => <option key={item.id} value={item.slug}>{item.name}</option>)}</select>}
-        <input aria-label="动态标题" value={forms.newTitle} onChange={event => forms.setNewTitle(event.target.value)} placeholder="发生了什么？" required/>
-        <textarea aria-label="动态内容" rows={3} value={forms.newContent} onChange={event => forms.setNewContent(event.target.value)} placeholder="分享校园里的新鲜事…" required/>
-        <div className="x-composer-actions"><span>实名社区 · 尊重每一种声音</span><button type="submit" className="x-primary">发布</button></div>
-      </div>
+    if (!me || !data.boards.length) return null;
+    if (composeLocation !== (board?.slug ?? '')) return <div className="x-compose-launch"><button className="x-primary" type="button" onClick={() => openComposer(board)}><Icon name="edit" size={18}/>{forms.newTitle || forms.newContent ? '继续写动态' : '发动态'}</button></div>;
+    return <form className="x-form x-post-form" onSubmit={publish}>
+      <fieldset disabled={posting}>
+        <label><span>发布到</span><select value={forms.composeBoard} onChange={event => forms.setComposeBoard(event.target.value)} required><option value="">选择板块</option>{data.boards.map(item => <option key={item.id} value={item.slug}>{item.name}</option>)}</select></label>
+        <label><span>标题</span><input ref={composeTitle} value={forms.newTitle} onChange={event => forms.setNewTitle(event.target.value)} minLength={2} maxLength={120} required/></label>
+        <div className="x-field"><label htmlFor="x-post-content"><span>正文</span></label><textarea id="x-post-content" rows={4} value={forms.newContent} onChange={event => forms.setNewContent(event.target.value)} maxLength={10000} required/></div>
+        {messages.error && <p className="x-feedback error" role="alert">{messages.error}</p>}
+        <div className="x-post-form-actions"><button className="x-secondary" type="button" onClick={() => { setComposeLocation(null); messages.clearMessages(); }}>收起</button><button type="submit" className="x-primary" disabled={posting}>{posting ? '正在发布…' : '发布'}</button></div>
+      </fieldset>
     </form>;
   }
 
   function Home() {
-    return <><div className="x-page-intro"><div><span className="x-live"><i/>LIVE</span><h1>校园动态</h1><p>来自 WFLAer 的实时分享</p></div></div>{Composer({})}{Timeline({ items: data.feed })}{data.feedCursor && <div className="x-load"><button type="button" onClick={() => void actions.loadMoreFeed()} disabled={data.feedBusy}>{data.feedBusy ? '正在加载…' : '加载更多'}</button></div>}</>;
+    return <>{!me && <div className="x-compose-launch"><button type="button" className="x-secondary" onClick={() => go({ name: 'profile' })}>登录参与讨论</button></div>}{Composer({})}{Timeline({ items: data.feed })}{data.feedCursor && <div className="x-load"><button type="button" onClick={() => void actions.loadMoreFeed()} disabled={data.feedBusy}>{data.feedBusy ? '正在加载…' : '加载更多'}</button></div>}</>;
   }
 
   function Announcements() {
-    return <><div className="x-page-intro official"><div><span className="x-eyebrow">VERIFIED ONLY</span><h1>官方公告</h1><p>仅展示学校官方账号和社团总账号发布的重要内容</p></div><Icon name="shield" size={36}/></div>
+    return <>
       {!data.announcements.length ? <Empty icon="notice" title="暂无公告" body="认证账号发布的重要通知会显示在这里。"/> : data.announcements.map(item => <article key={item.id} className={`x-announcement ${item.level}`}>
         <div className="x-announcement-icon"><Icon name="shield" size={20}/></div><div><header><b>{item.author_real_name}</b><span className="x-verified"><Icon name="shield" size={15}/></span><em>{ui.levelLabel[item.level] || item.level}</em><time>{helpers.formatDate(item.starts_at)}</time></header><h2>{item.title}</h2><div className="x-rich" dangerouslySetInnerHTML={{ __html: item.content_html }}/></div>
       </article>)}</>;
@@ -251,7 +269,7 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
     }
 
     const roleLabel = { owner: '群主', admin: '管理员', member: '成员' } as const;
-    return <><div className="x-page-intro"><div><span className="x-eyebrow">WFLA COMMUNITY</span><h1>社区</h1><p>像 QQ 一样创建群聊、邀请同学并实时交流</p></div><button type="button" className="x-create-group" onClick={openCreateGroup}>＋ 创建群聊</button></div>
+    return <><div className="x-compose-launch"><button type="button" className="x-secondary" onClick={openCreateGroup}>创建群聊</button></div>
       <div className={active ? 'x-community has-active' : 'x-community'}>
         <section className="x-community-list">
           <header><h2>群聊</h2><span>{groupConversations.length}</span></header>
@@ -261,7 +279,7 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
           {!directConversations.length && <div className="x-community-empty">还没有私信，搜索联系人开始对话</div>}
           <header><h2>查找联系人</h2></header>
           <form className="x-contact-search" onSubmit={event => { event.preventDefault(); void actions.searchForum(forms.searchQuery).then(() => setView({ name: 'community' })); }}><Icon name="search" size={18}/><input value={forms.searchQuery} onChange={event => forms.setSearchQuery(event.target.value)} placeholder="搜索姓名或用户名"/><button type="submit">搜索</button></form>
-          {data.searchBusy ? <div className="x-community-empty">正在搜索…</div> : contacts.map(user => <button key={user.id} type="button" className="x-community-row" onClick={() => void actions.startDirectMessage(user.id)}><Avatar name={user.real_name} size={40}/><span><b>{user.real_name}</b><small>{user.enrollment_year} 入学 · {ui.roleLabel[user.role] || user.role}</small></span><i>私信</i></button>)}
+          {data.searchBusy ? <div className="x-community-empty">正在搜索…</div> : contacts.map(user => <button key={user.id} type="button" className="x-community-row" onClick={() => void actions.startDirectMessage(user.id)}><Avatar name={user.real_name} size={40}/><span><b>{user.real_name}</b><small>{user.enrollment_year && `${user.enrollment_year} 入学 · `}{ui.roleLabel[user.role] || user.role}</small></span><i>私信</i></button>)}
           {data.searchResultQuery && !data.searchBusy && !contacts.length && <div className="x-community-empty">未找到联系人</div>}
         </section>
         <section className="x-conversation">
@@ -293,7 +311,8 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
 
   function UserPage() {
     if (!me) return AuthPanel();
-    return <><section className="x-profile-hero"><div className="x-profile-cover"/><div className="x-profile-main"><Avatar name={forms.profile?.nickname || me.real_name} src={forms.profile?.avatar_data_url} size={84}/><button type="button" onClick={() => go({ name: 'settings' })}>编辑个人资料</button><h1>{forms.profile?.nickname || me.real_name}</h1><p>@{me.username}</p><div><span>{me.real_name}</span><span>{me.enrollment_year} 入学</span><span>{ui.roleLabel[me.role] || me.role}</span></div></div></section>
+    return <><section className="x-profile-hero"><div className="x-profile-cover"/><div className="x-profile-main"><Avatar name={forms.profile?.nickname || me.real_name} src={forms.profile?.avatar_data_url} size={84}/><button type="button" onClick={() => go({ name: 'settings' })}>编辑个人资料</button><h1>{forms.profile?.nickname || me.real_name}</h1><p>@{me.username}</p><div><span>{me.real_name}</span>{me.enrollment_year && <span>{me.enrollment_year} 入学</span>}<span>{ui.roleLabel[me.role] || me.role}</span></div></div></section>
+      {isAdmin && <div className="x-compose-launch"><button type="button" className="x-secondary" onClick={() => go({ name: 'admin', tab: 'users' })}><Icon name="shield" size={18}/>管理后台</button></div>}
       <div className="x-tabs"><button type="button" className={profileTab === 'posts' ? 'active' : ''} onClick={() => setProfileTab('posts')}>我发布的</button><button type="button" className={profileTab === 'saved' ? 'active' : ''} onClick={() => { setProfileTab('saved'); void actions.loadBookmarks(); }}>收藏</button></div>
       {profileTab === 'posts' ? Timeline({ items: ownThreads, emptyTitle: '还没有发布内容', emptyBody: '你发布的动态和帖子会集中显示在这里。' }) : Timeline({ items: data.bookmarks, emptyTitle: '还没有收藏', emptyBody: '收藏的动态和帖子会集中显示在这里。' })}</>;
   }
@@ -309,27 +328,37 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
           : '正在使用默认主题';
     return <div className="x-settings">
       <section><header><span><Icon name="user"/></span><div><h2>个人资料</h2><p>修改社区中展示的头像与昵称</p></div></header><form className="x-form" onSubmit={actions.saveProfile}><div className="x-avatar-editor"><Avatar name={forms.profileForm.nickname || me.real_name} src={forms.profileForm.avatar_data_url} size={72}/><label className="x-file">选择头像<input type="file" accept="image/png,image/jpeg,image/webp" onChange={event => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 256 * 1024) { messages.setError('头像文件不能超过 256KB'); return; } const reader = new FileReader(); reader.onload = () => forms.setProfileForm(current => ({ ...current, avatar_data_url: String(reader.result) })); reader.readAsDataURL(file); }}/></label></div><label><span>昵称</span><input maxLength={24} value={forms.profileForm.nickname} onChange={event => forms.setProfileForm(current => ({ ...current, nickname: event.target.value }))} required/></label><div className="x-settings-actions"><button type="submit" className="x-primary">保存修改</button>{forms.profileForm.avatar_data_url && <button type="button" onClick={() => forms.setProfileForm(current => ({ ...current, avatar_data_url: null }))}>移除头像</button>}</div></form></section>
-      <section><header><span><Icon name="settings"/></span><div><h2>偏好设置</h2><p>当前账号的界面与内容偏好</p></div></header>
-        <div className="x-theme-heading"><div><b>界面主题</b><small>选择后立即应用，并跟随你的账号</small></div><span className={`x-badge ${site.skin_preference_status === 'error' ? 'error' : ''}`}>{preferenceLabel}</span></div>
+      <section><header><span><Icon name="settings"/></span><h2>界面主题</h2></header>
         <div className="x-theme-grid" role="radiogroup" aria-label="界面主题">
           {site.skins.map(skin => {
             const selected = site.active_skin === skin.id;
             return <button key={skin.id} type="button" role="radio" aria-checked={selected} className={`x-theme-option ${selected ? 'active' : ''}`} onClick={() => site.setSkin(skin.id)}>
               <span className={`x-theme-preview ${skin.id === 'claude' ? 'claude' : 'x'}`} aria-hidden="true"><i/><i/><i/></span>
-              <span><b>{skin.name}</b><small>{skin.description}</small></span>
+              <span><b>{skin.name}</b></span>
               <em>{selected ? '已启用' : '切换'}</em>
             </button>;
           })}
         </div>
-        <div className="x-preference-row"><div><b>动态刷新</b><small>页面可见时每 15 秒同步最新内容</small></div><span className="x-badge live">实时</span></div>
+        {(site.skin_preference_status === 'saving' || site.skin_preference_status === 'error') && <p className="x-feedback" role="status">{preferenceLabel}</p>}
+        <details className="x-disclosure"><summary>关于主题同步</summary><p>{preferenceLabel}。选择的主题可随账号在其他设备上使用。</p></details>
       </section>
-      <section><header><span><Icon name="shield"/></span><div><h2>账号</h2><p>{me.real_name} · {me.enrollment_year} 入学 · {ui.roleLabel[me.role] || me.role}</p></div></header><button type="button" className="x-danger-button" onClick={() => void actions.logout()}><Icon name="logout" size={18}/>退出登录</button></section>
+      <section><header><span><Icon name="shield"/></span><div><h2>账号</h2><p>{me.real_name} · {me.enrollment_year && `${me.enrollment_year} 入学 · `}{ui.roleLabel[me.role] || me.role}</p></div></header><button type="button" className="x-danger-button" onClick={() => void actions.logout()}><Icon name="logout" size={18}/>退出登录</button></section>
     </div>;
+  }
+
+  function BoardIndex() {
+    return data.boards.length ? <ul className="x-board-list">{data.boards.map(board => <li key={board.id}>
+      <button type="button" onClick={() => go({ name: 'board', board })}>
+        <span className="x-group-icon"><Icon name="group" size={20}/></span>
+        <span><b>{board.name}</b>{board.description && <span>{board.description}</span>}</span>
+        <Icon name="back" size={18}/>
+      </button>
+    </li>)}</ul> : <Empty icon="group" title="暂无板块" body=""/>;
   }
 
   function BoardPage() {
     if (!activeBoard) return null;
-    return <><div className="x-page-intro"><div><button className="x-back" type="button" onClick={() => go({ name: 'community' })}><Icon name="back" size={20}/>社区</button><h1>{activeBoard.name}</h1><p>{activeBoard.description}</p></div></div>{Composer({ board: activeBoard })}{Timeline({ items: data.threads, emptyTitle: '群组里还没有内容', emptyBody: '成为第一个发起交流的人。' })}</>;
+    return <><div className="x-board-heading"><button className="x-secondary" type="button" onClick={() => go({ name: 'boards' })}><Icon name="back" size={18}/>全部板块</button>{activeBoard.description && <p>{activeBoard.description}</p>}</div>{Composer({ board: activeBoard })}{data.boardLoading ? <p className="x-feedback x-page-feedback" role="status">正在加载动态…</p> : Timeline({ items: data.threads, emptyTitle: '板块里还没有动态', emptyBody: '' })}</>;
   }
 
   function ThreadPage() {
@@ -344,7 +373,7 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
     return <><form className="x-search-page" onSubmit={event => { event.preventDefault(); void actions.searchForum(forms.searchQuery); }}><Icon name="search"/><input autoFocus value={forms.searchQuery} onChange={event => forms.setSearchQuery(event.target.value)} placeholder="搜索动态、帖子或用户"/><button type="submit">搜索</button></form>{data.searchBusy ? <div className="x-community-empty">正在搜索…</div> : !results ? <Empty icon="search" title="搜索 WFLA" body="输入关键词，查找校园中的内容与用户。"/> : <>
       {results.threads.length > 0 && Timeline({ items: results.threads })}
       {results.posts.length > 0 && <section className="x-search-posts"><h2>回复</h2>{results.posts.map(post => <button key={post.id} type="button" onClick={() => void actions.openThread(post.thread_id)}><b>{post.thread_title}</b><small>打开话题</small></button>)}</section>}
-      {results.users.length > 0 && <section className="x-search-users"><h2>用户</h2>{results.users.map(user => <div key={user.id}><Avatar name={user.real_name} size={38}/><span><b>{user.real_name}</b><small>{user.enrollment_year} 入学</small></span></div>)}</section>}
+      {results.users.length > 0 && <section className="x-search-users"><h2>用户</h2>{results.users.map(user => <div key={user.id}><Avatar name={user.real_name} size={38}/><span><b>{user.real_name}</b>{user.enrollment_year && <small>{user.enrollment_year} 入学</small>}</span></div>)}</section>}
       {results.threads.length === 0 && results.posts.length === 0 && results.users.length === 0 && <Empty icon="search" title="没有相关结果" body="尝试使用不同的关键词。" />}
     </>}</>;
   }
@@ -353,102 +382,56 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
     return <><div className="x-action-header"><span>{unread} 条未读</span>{unread > 0 && <button type="button" onClick={() => void actions.markAllNotificationsRead()}>全部已读</button>}</div>{!data.notifications.length ? <Empty icon="bell" title="暂无通知" body="回复、公告和系统提醒会显示在这里。"/> : data.notifications.map(item => <button key={item.id} className={item.is_read ? 'x-notification read' : 'x-notification'} type="button" onClick={() => openNotification(item)}><span><Icon name={item.type === 'announcement' ? 'notice' : 'bell'}/></span><div><b>{item.title}</b><p>{item.body}</p><small>{helpers.formatDate(item.created_at)}</small></div></button>)}</>;
   }
 
-  function Register() {
-    if (!site.registration_enabled) return <Empty icon="user" title="注册暂未开放" body="请联系管理组获取账号。"/>;
-    const form = forms.regForm;
-    const ready = /^[a-f0-9]{32}$/.test(form.invitation_code.trim())
-      && /^20\d{6}$/.test(form.student_number)
-      && /^[\u4e00-\u9fa5]{2,10}$/.test(form.real_name.trim())
-      && /^[\p{L}\p{N}_ .·-]{1,24}$/u.test(form.nickname.trim())
-      && Boolean(form.avatar_data_url)
-      && form.password.length >= 10
-      && /[a-z]/.test(form.password)
-      && /[A-Z]/.test(form.password)
-      && /[0-9]/.test(form.password)
-      && /[^A-Za-z0-9]/.test(form.password);
-
-    function chooseRegistrationAvatar(file?: File) {
-      if (!file) return;
-      if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-        messages.setError('头像仅支持 PNG、JPEG 或 WebP');
-        return;
-      }
-      if (file.size > 256 * 1024) {
-        messages.setError('头像文件不能超过 256KB');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        forms.setRegForm(current => ({ ...current, avatar_data_url: String(reader.result) }));
-        messages.setError('');
-      };
-      reader.readAsDataURL(file);
-    }
-
-    return <section className="x-auth register">
-      <div className="x-register-heading">
-        <div className="x-auth-brand">W</div>
-        <div><p className="x-eyebrow">INVITATION ONLY</p><h1>创建校园账号</h1><p className="x-muted">填写实名资料，提交后由管理员审核激活。</p></div>
-      </div>
-      <form className="x-form x-register-form" onSubmit={actions.register}>
-        <label className="x-register-wide"><span>邀请码</span><input value={form.invitation_code} onChange={event => forms.setRegForm(current => ({ ...current, invitation_code: event.target.value.trim().toLowerCase() }))} maxLength={32} autoComplete="off" placeholder="输入 32 位邀请码" required/></label>
-        <label><span>真实姓名</span><input value={form.real_name} onChange={event => forms.setRegForm(current => ({ ...current, real_name: event.target.value }))} autoComplete="name" placeholder="与学校信息一致" minLength={2} maxLength={10} required/></label>
-        <label><span>八位学号</span><input value={form.student_number} onChange={event => forms.setRegForm(current => ({ ...current, student_number: event.target.value.replace(/\D/g, '').slice(0, 8) }))} inputMode="numeric" autoComplete="username" pattern="20[0-9]{6}" maxLength={8} placeholder="例如 20260001" required/><small>学号将作为登录账号，前四位为入学年份</small></label>
-        <div className="x-register-profile x-register-wide">
-          <Avatar name={form.nickname || form.real_name || 'W'} src={form.avatar_data_url} size={76}/>
-          <div><b>设置头像</b><p>上传 PNG、JPEG 或 WebP，文件不超过 256KB。</p><div><label className="x-file">{form.avatar_data_url ? '更换头像' : '选择头像'}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={event => chooseRegistrationAvatar(event.target.files?.[0])}/></label>{form.avatar_data_url && <button type="button" onClick={() => forms.setRegForm(current => ({ ...current, avatar_data_url: null }))}>移除</button>}</div></div>
-        </div>
-        <label><span>昵称</span><input value={form.nickname} onChange={event => forms.setRegForm(current => ({ ...current, nickname: event.target.value }))} maxLength={24} placeholder="社区内展示的名字" required/><small>1–24 个中英文字符、数字或常用符号</small></label>
-        <label><span>登录密码</span><input type="password" value={form.password} onChange={event => forms.setRegForm(current => ({ ...current, password: event.target.value }))} autoComplete="new-password" minLength={10} maxLength={128} placeholder="至少10位，含大小写、数字和符号" required/><small>需同时包含大写字母、小写字母、数字和符号</small></label>
-        <div className="x-register-note x-register-wide"><Icon name="shield" size={18}/><span>真实姓名和学号仅用于校园身份审核；头像与昵称会展示在社区中。</span></div>
-        <button className="x-primary x-register-submit x-register-wide" type="submit" disabled={!ready}>提交注册申请</button>
-      </form>
-      <button className="x-text-button" type="button" onClick={() => go({ name: 'profile' })}>已有账号？返回登录</button>
-    </section>;
-  }
-
   function Body() {
-    const guestEntry = view.name === 'profile' || view.name === 'login' || view.name === 'register' || view.name === 'settings';
+    const guestEntry = view.name === 'profile' || view.name === 'login' || view.name === 'register' || view.name === 'registrationSubmitted' || view.name === 'settings';
     if (!me && !site.guest_read_enabled && !guestEntry) return AuthPanel();
     if (view.name === 'home') return Home();
     if (view.name === 'announcements') return Announcements();
     if (view.name === 'community') return Community();
+    if (view.name === 'boards') return BoardIndex();
     if (view.name === 'profile' || view.name === 'bookmarks' || view.name === 'login') return UserPage();
     if (view.name === 'settings') return Settings();
     if (view.name === 'board') return BoardPage();
     if (view.name === 'thread') return ThreadPage();
     if (view.name === 'search') return SearchPage();
     if (view.name === 'notifications') return Notifications();
-    if (view.name === 'register') return Register();
+    if (view.name === 'register') return site.registration_enabled ? <Registration forum={forum}/> : <Empty icon="user" title="注册暂未开放" body="请联系管理组获取账号。"/>;
+    if (view.name === 'registrationSubmitted') return <RegistrationReceipt loginName={view.loginName} isTeacher={view.isTeacher} onContinue={() => go({ name: 'profile' })}/>;
     return <Empty icon="home" title="页面不存在" body="请从导航栏选择一个页面。"/>;
   }
 
-  const navItems: { name: 'home' | 'announcements' | 'community' | 'profile'; label: string; icon: IconName }[] = [
-    { name: 'home', label: '首页', icon: 'home' }, { name: 'announcements', label: '公告', icon: 'notice' }, { name: 'community', label: '社区', icon: 'community' }, { name: 'profile', label: '用户', icon: 'user' }
+  const navItems: { name: 'home' | 'boards' | 'announcements' | 'community' | 'profile'; label: string; icon: IconName }[] = [
+    { name: 'home', label: '首页', icon: 'home' }, { name: 'boards', label: '板块', icon: 'group' }, { name: 'announcements', label: '公告', icon: 'notice' }, { name: 'community', label: '消息', icon: 'community' }, { name: 'profile', label: me ? '我的' : '登录', icon: 'user' }
   ];
-  const currentName = view.name === 'login' || view.name === 'bookmarks' ? 'profile' : view.name;
+  const currentName = view.name === 'board' ? 'boards' : ['login', 'bookmarks', 'settings', 'register', 'registrationSubmitted'].includes(view.name) ? 'profile' : view.name;
+  const onboarding = view.name === 'register' || view.name === 'registrationSubmitted';
+  const composing = Boolean(me && data.boards.length && (view.name === 'home' || view.name === 'board') && composeLocation === (activeBoard?.slug ?? ''));
+
+  function navigation() {
+    return navItems.map(item => <button key={item.name} type="button" className={currentName === item.name ? 'active' : ''} aria-label={item.label} aria-current={currentName === item.name ? 'page' : undefined} onClick={() => go({ name: item.name })}><Icon name={item.icon}/><span>{item.label}</span>{item.name === 'community' && data.chatUnreadCount > 0 && <i className="x-nav-badge">{Math.min(data.chatUnreadCount, 99)}</i>}</button>);
+  }
 
   return <div className="x-app">
-    <div className="x-shell">
+    <div className={onboarding ? 'x-shell x-onboarding-shell' : 'x-shell'}>
       <aside className="x-rail">
         <button className="x-logo" type="button" onClick={() => go({ name: 'home' })}><img src="/wfla-school-logo.png" alt="WFLA 校徽"/></button>
-        <nav>{navItems.map(item => <a key={item.name} href="#" className={currentName === item.name ? 'active' : ''} onClick={nav({ name: item.name })}><Icon name={item.icon}/><span>{item.label}</span>{item.name === 'community' && data.chatUnreadCount > 0 && <i className="x-nav-badge">{Math.min(data.chatUnreadCount, 99)}</i>}</a>)}</nav>
-        {me && <button className="x-compose-button" type="button" onClick={() => go({ name: 'home' })}><Icon name="edit" size={19}/><span>发布动态</span></button>}
+        <nav aria-label="论坛导航">{navigation()}</nav>
         <div className="x-account-mini">{me ? <><Avatar name={forms.profile?.nickname || me.real_name} src={forms.profile?.avatar_data_url} size={40}/><div><b>{forms.profile?.nickname || me.real_name}</b><span>@{me.username}</span></div><button type="button" aria-label="设置" onClick={() => go({ name: 'settings' })}><Icon name="more" size={20}/></button></> : <button className="x-signin-mini" type="button" onClick={() => go({ name: 'profile' })}>登录</button>}</div>
       </aside>
       <main className="x-main">
-        <header className="x-topbar"><h1>{pageTitle()}</h1><div><button type="button" aria-label="搜索" onClick={() => go({ name: 'search' })}><Icon name="search" size={20}/></button>{me && <button type="button" aria-label="通知" className="x-bell-button" onClick={openNotifications}><Icon name="bell" size={20}/>{data.notifications.some(item => !item.is_read) && <i/>}</button>}<button type="button" aria-label="设置" onClick={() => go({ name: 'settings' })}><Icon name="settings" size={20}/></button></div></header>
+        {!onboarding && <header className="x-topbar"><h1>{pageTitle()}</h1><div><button type="button" aria-label="搜索" onClick={() => go({ name: 'search' })}><Icon name="search" size={20}/></button>{me && <><button type="button" aria-label="通知" className="x-bell-button" onClick={openNotifications}><Icon name="bell" size={20}/>{data.notifications.some(item => !item.is_read) && <i/>}</button><button type="button" aria-label="设置" onClick={() => go({ name: 'settings' })}><Icon name="settings" size={20}/></button></>}</div></header>}
+        {!onboarding && ((!composing && messages.error) || messages.success) && <div className={`x-feedback x-page-feedback ${messages.error && !composing ? 'error' : ''}`}><span role={messages.error && !composing ? 'alert' : 'status'}>{(!composing && messages.error) || messages.success}</span><button type="button" className="x-secondary" aria-label="关闭提示" onClick={messages.clearMessages}>×</button></div>}
         {Body()}
       </main>
       <aside className="x-aside">
         <form className="x-aside-search" onSubmit={event => { event.preventDefault(); void actions.searchForum(forms.searchQuery); }}><Icon name="search" size={18}/><input value={forms.searchQuery} onChange={event => forms.setSearchQuery(event.target.value)} placeholder="搜索 WFLA"/></form>
         <section><header><h2>重要公告</h2><button type="button" onClick={() => go({ name: 'announcements' })}>查看全部</button></header>{data.announcements.slice(0, 3).map(item => <button key={item.id} type="button" onClick={() => go({ name: 'announcements' })}><small>{ui.levelLabel[item.level] || item.level} · {item.author_real_name}</small><b>{item.title}</b></button>)}{!data.announcements.length && <p>暂无重要公告</p>}</section>
-        <section><header><h2>社区空间</h2></header>{data.boards.slice(0, 5).map(board => <button key={board.id} type="button" onClick={() => go({ name: 'board', board })}><b>{board.name}</b><small>{board.description || '进入交流'}</small></button>)}{!data.boards.length && <p>社区空间正在准备中</p>}</section>
+        {data.boards.length > 0 && <section><header><h2>板块</h2><button type="button" onClick={() => go({ name: 'boards' })}>查看全部</button></header>{data.boards.slice(0, 5).map(board => <button key={board.id} type="button" onClick={() => go({ name: 'board', board })}><b>{board.name}</b></button>)}</section>}
         {isAdmin && <button type="button" className="x-admin-link" onClick={() => go({ name: 'admin', tab: 'users' })}><Icon name="shield" size={18}/>管理后台</button>}
         <footer>© 2026 WFLA · 校园社区</footer>
       </aside>
     </div>
-    <nav className="x-mobile-nav">{navItems.map(item => <button key={item.name} type="button" className={currentName === item.name ? 'active' : ''} aria-label={item.label} onClick={() => go({ name: item.name })}><Icon name={item.icon}/><span>{item.label}</span>{item.name === 'community' && data.chatUnreadCount > 0 && <i className="x-nav-badge">{Math.min(data.chatUnreadCount, 99)}</i>}</button>)}</nav>
+    {!onboarding && <nav className="x-mobile-nav" aria-label="论坛导航">{navigation()}</nav>}
   </div>;
 }
 
