@@ -1,0 +1,26 @@
+{
+  "version": "v0.13.0",
+  "tag": "v0.13.0",
+  "source_commit": "be8cc86f9db4468c303c6040c2e5a7fc79e8fcdb",
+  "release_date": "2026-12-19",
+  "contract": {
+    "schema": 18,
+    "api": "v1",
+    "skin": 5
+  },
+  "migration": {
+    "files": [],
+    "applied": false,
+    "notes": "No schema change from v0.12.0."
+  },
+  "rollback": {
+    "target_tag": "v0.12.0",
+    "code": "git checkout v0.12.0",
+    "database": "Retain schema 18."
+  },
+  "artifacts": {
+    "frontend_dist": "frontend/dist",
+    "build_command": "npm run frontend:build",
+    "index_html_sha256": "67b779b52d2c1eae456cf5a9ee3e905ed544f7c104e7687df9fe136d71fae364"
+  }
+}
