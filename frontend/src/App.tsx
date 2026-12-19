@@ -14,7 +14,7 @@ import { api } from './api';
 import { createClientId } from './client-id';
 import { FALLBACK_SKIN_ID, resolveSkin } from './skins/registry';
 import AdminConsole, { type AdminSection } from './admin/AdminConsole';
-import './splash.css';
+import { useDraft, useThreadNavigation } from './navigation';
 import type {
   AdminSiteConfig,
   AdminTab,
@@ -37,6 +37,7 @@ import type {
   Provider,
   RegisterFormState,
   ReportItem,
+  ReportTarget,
   SearchResults,
   RuntimeSettings,
   SettingsFormState,
@@ -57,7 +58,7 @@ const API_ORIGIN = (import.meta.env.VITE_API_BASE ?? '/api/v1').replace(/\/api\/
  * A skin is loaded lazily to avoid shipping every layout in the entry bundle.
  * If that late import fails (for example, a missing deployment asset), React
  * unmounts the whole tree. This boundary keeps a visible recovery page instead
- * of leaving the app blank after the splash animation.
+ * of leaving the app blank.
  */
 function SkinErrorBoundary({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<Error | null>(null);
@@ -82,21 +83,12 @@ function SkinErrorBoundary({ children }: { children: React.ReactNode }) {
       <pre style={{ whiteSpace: 'pre-wrap', padding: '1rem', background: '#fff', border: '1px solid #cbd5e1' }}>{error.message}</pre>
       <div style={{ display: 'flex', gap: '.75rem', flexWrap: 'wrap' }}>
         <button type="button" onClick={() => window.location.reload()}>重新加载</button>
-        <button type="button" onClick={() => { window.sessionStorage.removeItem(SPLASH_SESSION_KEY); window.location.reload(); }}>清除开屏状态并重载</button>
       </div>
     </main>
   );
 }
 const SKIN_STORAGE_KEY = 'wfla.skin';
 const ANNOUNCEMENT_ANCHOR = 'announcements';
-const SPLASH_SESSION_KEY = 'wfla.splash.seen';
-
-function shouldShowSplash(): boolean {
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
-  try { return window.sessionStorage.getItem(SPLASH_SESSION_KEY) !== '1'; }
-  catch { return true; }
-}
-
 const ROLE_LABEL: Record<string, string> = { owner: '负责人', admin: '管理员', moderator: '监管者', member: '成员' };
 const LEVEL_LABEL: Record<string, string> = { normal: '普通', important: '重要', urgent: '紧急' };
 const ADMIN_TABS: { key: AdminTab; en: string; zh: string }[] = [
@@ -111,7 +103,7 @@ const ADMIN_TABS: { key: AdminTab; en: string; zh: string }[] = [
 const FALLBACK_SITE: SiteConfig = {
   forum_name: '世外墙 WFLA Wall',
   tagline: '世外中学校园论坛',
-  version: '0.12.0',
+  version: '0.13.0',
   api_version: 'v1',
   skin_contract_version: 5,
   default_skin: 'x',
@@ -139,8 +131,7 @@ function readSavedSkin(): string | null {
 export default function App() {
   const [linkedInvitation] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('invite'));
   const [view, setView] = useState<View>(linkedInvitation === null ? { name: 'home' } : { name: 'register' });
-  const [showSplash, setShowSplash] = useState(() => linkedInvitation === null && shouldShowSplash());
-  const viewKey = view.name === 'board' ? `board:${view.board.slug}` : view.name === 'thread' ? `thread:${view.thread.id}` : view.name === 'admin' ? `admin:${view.tab}` : view.name;
+  const [ready, setReady] = useState(false);
   const [me, setMe] = useState<User | null>(null);
   const [providers, setProviders] = useState<Provider>({ microsoft: false, github: false });
   const [site, setSite] = useState<SiteConfig>(FALLBACK_SITE);
@@ -171,6 +162,7 @@ export default function App() {
   const [chatBusy, setChatBusy] = useState(false);
   const [chatSending, setChatSending] = useState(false);
   const chatMessagesRef = useRef<ChatMessage[]>([]);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -207,12 +199,16 @@ export default function App() {
   }, [invitationCode, invitationAttempt, view.name]);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [profileForm, setProfileForm] = useState<ProfileFormState>({ nickname: '', avatar_data_url: null });
-  const [reply, setReply] = useState('');
+  const [reply, setReply, clearReplies] = useDraft(view.name === 'thread' ? view.thread.id : undefined);
+  const [replyBusy, setReplyBusy] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newContent, setNewContent] = useState('');
   const [composeBoard, setComposeBoard] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [chatDraft, setChatDraft] = useState('');
+  const [chatDraft, setChatDraft, clearChats] = useDraft(activeConversation?.id);
+  const chatRequest = useRef(0);
+  const accountEpoch = useRef(0);
+  const bookmarkRequest = useRef(0);
 
   const [adminUsers, setAdminUsers] = useState<User[]>([]);
   const [adminReports, setAdminReports] = useState<ReportItem[]>([]);
@@ -234,10 +230,9 @@ export default function App() {
   const isStaff = me ? me.status === 'active' && ['moderator', 'admin', 'owner'].includes(me.role) : false;
   const isAdmin = me ? me.status === 'active' && ['moderator', 'admin', 'owner'].includes(me.role) : false; // legacy flag: standalone moderation console
   const isOwner = me?.status === 'active' && me.role === 'owner';
-  const adminTab = view.name === 'admin' ? view.tab : null;
 
   useEffect(() => {
-    void loadBase();
+    void loadBase().finally(() => setReady(true));
     // The OAuth callback redirects back here with a short status marker. Show it
     // once, then strip it from the address bar so a refresh does not repeat it.
     const params = new URLSearchParams(window.location.search);
@@ -262,19 +257,13 @@ export default function App() {
     }
   }, [linkedInvitation, view.name]);
 
-  useEffect(() => {
-    if (!showSplash) return;
-    try { window.sessionStorage.setItem(SPLASH_SESSION_KEY, '1'); } catch { /* storage may be unavailable */ }
-    const timer = window.setTimeout(() => setShowSplash(false), 3300);
-    return () => window.clearTimeout(timer);
-  }, [showSplash]);
 
-  useEffect(() => { window.scrollTo(0, 0); }, [viewKey]);
   useEffect(() => { feedRef.current = feed; }, [feed]);
   useEffect(() => { chatMessagesRef.current = chatMessages; }, [chatMessages]);
 
   useEffect(() => {
     if (me) {
+      void loadNotifications();
       void loadBookmarks();
       void loadConversations();
     } else {
@@ -512,11 +501,16 @@ export default function App() {
   }
 
   async function loadBookmarks() {
-    try { const d = await api.get<{ items: Thread[] }>('/bookmarks'); setBookmarks(d.items); }
+    const seq = ++bookmarkRequest.current;
+    try {
+      const d = await api.get<{ items: Thread[] }>('/bookmarks');
+      if (seq === bookmarkRequest.current) setBookmarks(d.items);
+    }
     catch (e) { setError((e as Error).message); }
   }
 
   async function searchForum(query: string) {
+    navigation.cancel();
     setSearchQuery(query);
     const requestId = ++searchRequestId.current;
     setSearchResults(null);
@@ -551,11 +545,11 @@ export default function App() {
     if (!me) { setView({ name: 'settings' }); return; }
     try {
       const visibleThread = [
+        ...(view.name === 'thread' ? [view.thread] : []),
         ...feed,
         ...threads,
         ...bookmarks,
-        ...(searchResults?.threads ?? []),
-        ...(view.name === 'thread' ? [view.thread] : [])
+        ...(searchResults?.threads ?? [])
       ].find(thread => thread.id === threadId);
       const wasLiked = visibleThread?.liked_by_me ?? false;
       const result = wasLiked
@@ -576,8 +570,10 @@ export default function App() {
   }
 
   async function loadConversations() {
+    const epoch = accountEpoch.current;
     try {
       const page = await api.get<{ items: ChatConversation[] }>('/conversations?limit=50');
+      if (epoch !== accountEpoch.current) return;
       setConversations(page.items);
       setActiveConversation(current => {
         if (!current) return current;
@@ -596,6 +592,7 @@ export default function App() {
   }
 
   async function openConversation(conversation: ChatConversation) {
+    const request = ++chatRequest.current;
     setActiveConversation(conversation);
     setChatMessages([]);
     setChatNextCursor(null);
@@ -609,61 +606,68 @@ export default function App() {
           latest_message_id: string | null;
         }>(`/conversations/${conversation.id}/messages?limit=50`)
       ]);
+      if (request !== chatRequest.current) return;
       setActiveConversation(detail.item);
       setChatMessages([...page.items].reverse());
       setChatNextCursor(page.next_cursor);
       if (page.latest_message_id) await markConversationRead(conversation.id, page.latest_message_id);
-      setError('');
-    } catch (e) { setError((e as Error).message); }
-    finally { setChatBusy(false); }
+      if (request === chatRequest.current) setError('');
+    } catch (e) { if (request === chatRequest.current) setError((e as Error).message); }
+    finally { if (request === chatRequest.current) setChatBusy(false); }
   }
 
   async function startDirectMessage(userId: string) {
+    const request = ++chatRequest.current;
     setChatBusy(true);
     try {
       const result = await api.post<{ item: ChatConversation }>('/conversations/direct', { user_id: userId });
-      await loadConversations();
+      if (request !== chatRequest.current) return;
+      void loadConversations();
       await openConversation(result.item);
-      setError('');
-    } catch (e) { setError((e as Error).message); }
-    finally { setChatBusy(false); }
+    } catch (e) { if (request === chatRequest.current) setError((e as Error).message); }
+    finally { if (request === chatRequest.current) setChatBusy(false); }
   }
 
   function closeConversation() {
     setActiveConversation(null);
     setChatMessages([]);
     setChatNextCursor(null);
-    setChatDraft('');
+    chatRequest.current++;
+    setChatBusy(false);
   }
 
   async function loadOlderMessages() {
+    const request = chatRequest.current;
     if (!activeConversation || !chatNextCursor || chatBusy) return;
     setChatBusy(true);
     try {
       const page = await api.get<{ items: ChatMessage[]; next_cursor: string | null }>(
         `/conversations/${activeConversation.id}/messages?limit=50&before=${encodeURIComponent(chatNextCursor)}`
       );
+      if (request !== chatRequest.current) return;
       setChatMessages(current => {
         const known = new Set(current.map(item => item.id));
         return [...page.items.reverse().filter(item => !known.has(item.id)), ...current];
       });
       setChatNextCursor(page.next_cursor);
     } catch (e) { setError((e as Error).message); }
-    finally { setChatBusy(false); }
+    finally { if (request === chatRequest.current) setChatBusy(false); }
   }
 
   async function sendChatMessage(event: React.FormEvent) {
     event.preventDefault();
+    const request = chatRequest.current;
     const content = chatDraft.trim();
-    if (!activeConversation || !content || chatSending) return;
+    if (!activeConversation || !content || chatBusy || chatSending) return;
     setChatSending(true);
     try {
       const result = await api.post<{ item: ChatMessage }>(`/conversations/${activeConversation.id}/messages`, {
         client_id: createClientId(),
         content
       });
+      setChatDraft(current => current === chatDraft ? '' : current);
+      if (request !== chatRequest.current) return;
       setChatMessages(current => current.some(item => item.id === result.item.id) ? current : [...current, result.item]);
-      setChatDraft('');
       await loadConversations();
       setError('');
     } catch (e) { setError((e as Error).message); }
@@ -682,14 +686,7 @@ export default function App() {
   }
 
   async function reportChatMessage(messageId: string) {
-    const reason = window.prompt('举报原因（如：辱骂、隐私、广告等）');
-    if (!reason) return;
-    const details = window.prompt('补充说明（可选）') ?? '';
-    try {
-      await api.post('/reports', { target_type: 'message', target_id: messageId, reason, details });
-      setSuccess('举报已提交，监管者会查看该消息附近的有限上下文');
-      setError('');
-    } catch (e) { setError((e as Error).message); }
+    await submitReport('message', messageId);
   }
 
   async function toggleChatBlock(userId: string, blocked: boolean) {
@@ -849,20 +846,12 @@ export default function App() {
     return () => { current = false; };
   }, [activeBoard, boardRefresh]);
 
-  useEffect(() => {
-    if (!adminTab || !isStaff) return;
-    void loadAdmin(adminTab);
-  }, [adminTab, isStaff]);
 
-  async function openThread(id: string) {
-    try {
-      const d = await api.get<{ item: Thread; posts: Post[] }>(`/threads/${id}`);
-      setPosts(d.posts);
-      setView({ name: 'thread', thread: d.item });
-      setError(''); setSuccess('');
-      void api.post(`/threads/${id}/view`);
-    } catch (e) { setError((e as Error).message); }
-  }
+  const boardLoading = Boolean(activeBoard && loadedBoardSlug !== activeBoard.slug);
+  const navigation = useThreadNavigation(view, setView, setPosts, setError,
+    ready && Boolean(me || site.guest_read_enabled), boardLoading,
+    () => { setError(''); setSuccess(''); });
+  const openThread = navigation.enter;
 
   async function login(event: React.FormEvent) {
     event.preventDefault();
@@ -883,10 +872,20 @@ export default function App() {
   }
 
   async function logout() {
-    await api.post('/logout').catch(() => undefined);
+    try { await api.post('/logout'); }
+    catch (e) { setError((e as Error).message); return; }
+    accountEpoch.current++;
+    chatRequest.current++;
+    searchRequestId.current++;
+    bookmarkRequest.current++;
+    navigation.reset();
+    setReportTarget(null);
+    setSearchBusy(false); setSearchQuery(''); setSearchResults(null); setSearchResultQuery(null);
+    setNotifications([]); setPosts([]); setThreads([]); setChatBusy(false);
+    setFeed(items => items.map(item => ({ ...item, liked_by_me: false })));
     setMe(null); setView({ name: 'home' }); setSuccess(''); setError('');
     setProfile(null); setProfileForm({ nickname: '', avatar_data_url: null });
-    setNewTitle(''); setNewContent(''); setComposeBoard(''); setReply(''); setChatDraft('');
+    setNewTitle(''); setNewContent(''); setComposeBoard(''); clearReplies(); clearChats();
     setActiveSkin(FALLBACK_SKIN_ID);
     if (!site.guest_read_enabled) {
       setBoards([]); setFeed([]); setFeedCursor(null); setAnnouncements([]);
@@ -944,28 +943,53 @@ export default function App() {
     event.preventDefault();
     const slug = composeBoard;
     if (!slug) { setError('请先选择发布板块'); return false; }
+    let submittedId: string;
     try {
-      await api.post(`/boards/${slug}/threads`, { title: newTitle, content: newContent });
+      const { item } = await api.post<{ item: { id: string } }>(
+        `/boards/${slug}/threads`, { title: newTitle, content: newContent }
+      );
+      submittedId = item.id;
     } catch (e) { setError((e as Error).message); return false; }
-    setNewTitle(''); setNewContent(''); setSuccess('动态已发布'); setError('');
+    setNewTitle(''); setNewContent(''); setError('');
     setBoardRefresh(current => current + 1);
     try {
       const page = await api.get<{ items: Thread[]; next_cursor: string | null }>('/feed?limit=20');
       setFeed(page.items); setFeedCursor(page.next_cursor);
-    } catch { setSuccess('动态已发布。刷新页面可查看最新列表。'); }
+      setSuccess(page.items.some(item => item.id === submittedId)
+        ? '动态已发布'
+        : '动态已提交，暂未出现在最新列表中');
+    } catch { setSuccess('动态已提交，暂时无法刷新列表'); }
     return true;
   }
 
   async function createReply(event: React.FormEvent) {
     event.preventDefault();
-    if (!activeThread) return;
+    if (!activeThread || replyBusy || !reply.trim()) return;
+    const id = activeThread.id;
+    const epoch = accountEpoch.current;
+    setReplyBusy(true);
+    setError('');
     try {
-      await api.post(`/threads/${activeThread.id}/posts`, { content: reply });
-      const d = await api.get<{ item: Thread; posts: Post[] }>(`/threads/${activeThread.id}`);
-      setPosts(d.posts); setView({ name: 'thread', thread: d.item }); setReply(''); setSuccess('回复已发送'); setError('');
-      const page = await api.get<{ items: Thread[]; next_cursor: string | null }>('/feed?limit=20');
-      setFeed(page.items); setFeedCursor(page.next_cursor);
+      const { item } = await api.post<{ item: { id: string } }>(`/threads/${id}/posts`, { content: reply });
+      if (epoch !== accountEpoch.current) return;
+      setReply(value => value === reply ? '' : value);
+      try {
+        const d = await api.get<{ item: Thread; posts: Post[] }>(`/threads/${id}`);
+        if (epoch !== accountEpoch.current) return;
+        setSuccess(d.posts.some(post => post.id === item.id)
+          ? '回复已发送'
+          : '回复已提交，暂未出现在当前讨论中');
+        setPosts(current => current.some(p => p.thread_id !== id) ? current : d.posts);
+        const update = (t: Thread) => t.id === id ? { ...t, reply_count: d.item.reply_count } : t;
+        setView(current => current.name === 'thread' && current.thread.id === id
+          ? { ...current, thread: update(current.thread) } : current);
+        setFeed(current => current.map(update));
+        setBookmarks(current => current.map(update));
+        setThreads(current => current.map(update));
+        setSearchResults(current => current ? { ...current, threads: current.threads.map(update) } : current);
+      } catch { setSuccess('回复已提交，暂时无法刷新讨论'); }
     } catch (e) { setError((e as Error).message); }
+    finally { setReplyBusy(false); }
   }
 
   async function deleteThread(threadId: string) {
@@ -1002,14 +1026,16 @@ export default function App() {
     } catch (e) { setError((e as Error).message); }
   }
 
-  async function submitReport(targetType: 'thread' | 'post' | 'user', targetId: string) {
-    const reason = window.prompt('举报原因（如：辱骂、隐私、广告等）');
-    if (!reason) return;
-    const details = window.prompt('补充说明（可选）') ?? '';
-    try {
-      await api.post('/reports', { target_type: targetType, target_id: targetId, reason, details });
-      setSuccess('举报已提交，监管者会尽快处理'); setError('');
-    } catch (e) { setError((e as Error).message); }
+  async function submitReport(type: ReportTarget['target_type'], id: string) {
+    setError(''); setSuccess('');
+    setReportTarget({ target_type: type, target_id: id });
+  }
+
+  async function sendReport(reason: string, details: string) {
+    if (!reportTarget) return;
+    await api.post('/reports', { ...reportTarget, reason, details });
+    setReportTarget(null);
+    setSuccess('举报已提交，等待监管者处理');
   }
 
   async function loadAdmin(tab: AdminTab) {
@@ -1087,7 +1113,11 @@ export default function App() {
   }
 
   async function loadNotifications() {
-    try { const d = await api.get<{ items: NotificationItem[] }>('/notifications'); setNotifications(d.items); } catch { setNotifications([]); }
+    const epoch = accountEpoch.current;
+    try {
+      const d = await api.get<{ items: NotificationItem[] }>('/notifications');
+      if (epoch === accountEpoch.current) setNotifications(d.items);
+    } catch (e) { if (view.name === 'notifications') setError((e as Error).message); }
   }
 
   async function markAllNotificationsRead() {
@@ -1165,7 +1195,7 @@ export default function App() {
     },
     session: { me, providers, isStaff, isAdmin, isOwner },
     data: {
-      boards, threads, boardLoading: Boolean(activeBoard && loadedBoardSlug !== activeBoard.slug), feed, feedCursor, feedBusy, bookmarks, searchResults, searchResultQuery, searchBusy,
+      reportTarget, boards, threads, boardLoading, initialLoading: !ready, openingThread: navigation.opening, replyBusy, feed, feedCursor, feedBusy, bookmarks, searchResults, searchResultQuery, searchBusy,
       posts, announcements, notifications,
       conversations, activeConversation, chatMessages, chatNextCursor, chatBusy, chatSending, chatUnreadCount,
       totalReplies,
@@ -1191,15 +1221,15 @@ export default function App() {
       setGroupMemberRole, updateMyGroupNickname, transferGroupOwnership, leaveGroup, dissolveGroup,
       startDirectMessage, openConversation, closeConversation,
       loadOlderMessages, sendChatMessage, deleteChatMessage, reportChatMessage, toggleChatBlock,
-      openThread, loadNotifications, login, logout, register, retryInvitation, saveProfile,
-      createThread, createReply, deleteThread, deletePost, submitReport, loadAdmin, saveSettings, saveSiteConfig,
+      openThread, backFromThread: navigation.back, loadNotifications, login, logout, register, retryInvitation, saveProfile,
+      createThread, createReply, deleteThread, deletePost, submitReport, sendReport, cancelReport: () => setReportTarget(null), loadAdmin, saveSettings, saveSiteConfig,
       runDiagnostics, resetSettingsPassword, activateUser, setUserStatus,
       resolveReport, rejectReport, createInvitation, createAnnouncement, createBoard,
       markAllNotificationsRead, markNotificationRead,
       saveSkinPreference: async (id: string) => { applySkinChoice(id); }
     },
     view,
-    setView,
+    setView: next => { navigation.cancel(); setView(next); },
     helpers: { formatDate },
     ui: { roleLabel: ROLE_LABEL, levelLabel: LEVEL_LABEL, adminTabs: ADMIN_TABS }
   };
@@ -1210,18 +1240,6 @@ export default function App() {
   if (view.name === 'admin' && isAdmin && me) {
     return <AdminConsole me={me} site={site} initialTab={view.tab as AdminSection} onExit={() => setView({ name: 'home' })} onSettingsChanged={loadBase} />;
   }
-
-  if (showSplash) return <div className="wfla-splash" aria-label="World Foreign Language Academy">
-    <div className="wfla-splash-content">
-      <div className="wfla-name" aria-hidden="true">
-        <span className="wfla-word" style={{ '--rest': '4.25em' } as React.CSSProperties}><b>W</b><span>orld</span></span>
-        <span className="wfla-word" style={{ '--rest': '4.85em' } as React.CSSProperties}><b>F</b><span>oreign</span></span>
-        <span className="wfla-word" style={{ '--rest': '6.6em' } as React.CSSProperties}><b>L</b><span>anguage</span></span>
-        <span className="wfla-word" style={{ '--rest': '5.9em' } as React.CSSProperties}><b>A</b><span>cademy</span></span>
-      </div>
-      <p>WFLA COMMUNITY</p>
-    </div>
-  </div>;
 
   return (
     <SkinErrorBoundary>

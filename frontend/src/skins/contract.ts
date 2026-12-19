@@ -319,8 +319,14 @@ export interface SkinSession {
   isOwner: boolean;
 }
 
+export type ReportTarget = Pick<ReportItem, 'target_type' | 'target_id'>;
+
 export interface SkinData {
+  reportTarget: ReportTarget | null;
   boardLoading: boolean;
+  initialLoading: boolean;
+  openingThread: string;
+  replyBusy: boolean;
   boards: Board[];
   feed: Thread[];
   feedCursor: string | null;
@@ -464,6 +470,7 @@ export interface SkinActions {
   deleteChatMessage: (messageId: string) => Promise<void>;
   reportChatMessage: (messageId: string) => Promise<void>;
   toggleChatBlock: (userId: string, blocked: boolean) => Promise<void>;
+  backFromThread: () => void;
   openThread: (id: string) => Promise<void>;
   loadNotifications: () => Promise<void>;
   login: (event: React.FormEvent) => Promise<void>;
@@ -475,6 +482,8 @@ export interface SkinActions {
   createReply: (event: React.FormEvent) => Promise<void>;
   deleteThread: (threadId: string) => Promise<void>;
   deletePost: (postId: string) => Promise<void>;
+  cancelReport: () => void;
+  sendReport: (reason: string, details: string) => Promise<void>;
   submitReport: (targetType: 'thread' | 'post' | 'user', targetId: string) => Promise<void>;
   loadAdmin: (tab: AdminTab) => Promise<void>;
   saveSettings: (event: React.FormEvent) => Promise<void>;

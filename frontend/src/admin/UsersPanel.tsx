@@ -101,7 +101,9 @@ export function UsersPanel({ me, notify }: { me: User; notify: Notify }) {
           <thead><tr><th>账号</th><th>学号</th><th>入学届别</th><th>角色</th><th>状态</th><th>登录渠道</th><th>活跃会话</th><th>内容</th><th /></tr></thead>
           <tbody>{items.length === 0 ? <tr><td colSpan={9}><div className="adm-empty"><span>○</span><p>没有符合条件的账号</p></div></td></tr> : items.map(user => (
             <tr key={user.id} className={selected === user.id ? 'selected' : ''}>
-              <td><div className="adm-user-cell"><span className="adm-avatar">{user.real_name.slice(-1)}</span><div><b>{user.real_name}</b><small>@{user.username}</small></div></div></td>
+              <td><div className="adm-user-cell"><span className="adm-avatar">{user.real_name.slice(-1)}</span><div><b>{user.real_name}</b><small>@{user.username}</small>
+                <small className="adm-mobile-year">{user.is_teacher ? '教师' : `${user.enrollment_year} 届`}</small>
+              </div></div></td>
               <td>{user.is_teacher ? '—' : user.student_number ?? '未录入'}</td>
               <td>{user.is_teacher ? '教师' : `${user.enrollment_year} 届`}</td>
               <td><Badge tone={user.role === 'owner' ? 'blue' : user.role === 'admin' ? 'orange' : 'neutral'}>{ROLE_LABEL[user.role]}</Badge></td>

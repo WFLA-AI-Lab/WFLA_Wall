@@ -9,7 +9,7 @@
 上海市世外中学校园论坛 —— 一个**可扩展、可监管、可交接**的校园社区平台，
 自托管（Node.js + SQLite），通过内网穿透提供公网访问。
 
-Current version: **v0.12.0** ｜ API: **v1** ｜ DB schema: **18** ｜ Skin contract: **5**
+Current version: **v0.13.0** ｜ API: **v1** ｜ DB schema: **18** ｜ Skin contract: **5**
 
 ---
 
@@ -21,7 +21,8 @@ Current version: **v0.12.0** ｜ API: **v1** ｜ DB schema: **18** ｜ Skin cont
 - **分级邀请权限**：owner 可发管理员邀请码，admin/owner 可发监管者、普通成员或教师邀请码。教师邀请码免填学号，提交后会显示用于登录的用户名；教师和学生注册时均可跳过头像上传。
 - **多种登录方式**：内部账号密码、GitHub OAuth、Microsoft OAuth（第三方身份需先绑定到论坛账号）。
 - **游客可浏览**公开内容；发帖、举报、通知等需要登录。
-- **皮肤偏好跨设备同步**：登录用户在「设置」页选择整套布局皮肤并同步到账号；游客仅保存在本浏览器。
+- **校园动态**支持最新、热门和待回复视图，热门和待回复基于已加载的帖子。打开动态后返回可恢复列表位置，按 `/` 可搜索。
+- **皮肤偏好跨设备同步**。登录用户可在设置页切换界面并同步到账号，游客使用 X 风格界面。
 - **不允许匿名发帖**：每位用户在其个人主页与所有帖子中都公开显示**真实中文姓名与入学届别**，管理员可随时查看完整身份。
 - **独立管理后台**：管理员可查看可视化概览、管理账号与内容、处理举报、发放邀请码、发布公告并审计敏感操作；owner 可在线配置皮肤、注册策略与 OAuth。
 - 监管由教师、AI Lab 与 Computerization 信息化社负责人共同负责（最终名单待定）。
@@ -130,7 +131,7 @@ Windows 服务器上推荐使用仓库内的一键脚本：`scripts/一键配置
 版本号唯一来源是 `src/version.ts`：
 
 ```ts
-APP_VERSION        = '0.12.0'  // 应用版本
+APP_VERSION        = '0.13.0'  // 应用版本
 API_VERSION        = 'v1'      // HTTP 契约版本
 SCHEMA_VERSION = 18        // 数据库结构版本（= 最高迁移序号）
 SKIN_CONTRACT_VERSION = 5      // 前端皮肤契约版本
@@ -187,6 +188,7 @@ self-hosted (Node.js + SQLite) with tunnel-based public access, built around
 - **Multiple sign-in methods** — internal username/password, GitHub OAuth and
   Microsoft OAuth (third-party identities must be linked to a forum account first).
 - **Guests can browse** public content; posting, reporting and notifications need an account.
+- **Campus timeline** offers Latest, Popular and Unanswered views. Popular and Unanswered use the posts loaded so far. Return from a thread to resume reading at the same position, or press `/` to search.
 - **Cross-device profile and skin preference** — signed-in members edit their
   avatar/nickname and pick a whole-layout skin on the Settings page; guests
   always use the X skin until they sign in.
@@ -305,7 +307,7 @@ See [`docs/FRONTEND_SKIN_GUIDE.md`](docs/FRONTEND_SKIN_GUIDE.md) (Chinese).
 Single source of truth is `src/version.ts`:
 
 ```ts
-APP_VERSION           = '0.12.0'
+APP_VERSION           = '0.13.0'
 API_VERSION           = 'v1'
 SCHEMA_VERSION = 18
 SKIN_CONTRACT_VERSION = 5
