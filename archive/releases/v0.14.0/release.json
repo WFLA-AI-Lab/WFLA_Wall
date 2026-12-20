@@ -1,0 +1,28 @@
+{
+  "version": "v0.14.0",
+  "tag": "v0.14.0",
+  "source_commit": "e1d7fb361094493cb72d0c476412aa3fe720616a",
+  "release_date": "2026-12-20",
+  "contract": {
+    "schema": 20,
+    "api": "v1",
+    "skin": 5
+  },
+  "migration": {
+    "files": [
+      "src/migrations/0019_peer_invitations.sql",
+      "src/migrations/0020_invitation_uses.sql"
+    ],
+    "notes": "Upgrade schema 18 to 20. Back up SQLite before applying migrations."
+  },
+  "rollback": {
+    "target_tag": "v0.13.0",
+    "code": "git checkout v0.13.0",
+    "database": "Preserve post-upgrade data separately and restore the pre-upgrade schema 18 snapshot. Reconcile later registrations before reopening."
+  },
+  "artifacts": {
+    "frontend_dist": "frontend/dist",
+    "build_command": "npm run frontend:build",
+    "index_html_sha256": "275dc938d8558a5d3c32463c960259c71a64b81da5b657f3da84b36127caa65d"
+  }
+}
