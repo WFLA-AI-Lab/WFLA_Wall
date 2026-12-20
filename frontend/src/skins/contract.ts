@@ -80,7 +80,7 @@ export interface Thread {
 export interface SearchResults {
   threads: Thread[];
   posts: { id: string; thread_id: string; thread_title: string }[];
-  users: Pick<User, 'id' | 'real_name' | 'enrollment_year' | 'role'>[];
+  users: (Pick<User, 'id' | 'real_name' | 'enrollment_year' | 'role'> & { nickname?: string })[];
 }
 
 export interface Post {
@@ -184,9 +184,12 @@ export interface ReportItem {
 
 export type InvitationRole = 'member' | 'moderator' | 'admin';
 export type InvitationAccountType = 'student' | 'teacher';
-export type InvitationCheck = { code: string; accountType: InvitationAccountType; error?: never } | { code: string; accountType?: never; error: string };
+export type InvitationCheck = { code: string; accountType: InvitationAccountType; peer?: boolean; error?: never } | { code: string; accountType?: never; error: string };
 
 export interface InvitationItem {
+  max_uses?: number;
+  used_count?: number;
+  label?: string;
   role: InvitationRole;
   account_type?: InvitationAccountType;
   id: string;
@@ -282,7 +285,7 @@ export type View =
   | { name: 'thread'; thread: Thread }
   | { name: 'login' }
   | { name: 'register' }
-  | { name: 'registrationSubmitted'; loginName: string; isTeacher: boolean }
+  | { name: 'registrationSubmitted'; loginName: string; isTeacher: boolean; activated?: boolean }
   | { name: 'notifications' }
   | { name: 'settings' }
   | { name: 'admin'; tab: AdminTab };

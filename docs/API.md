@@ -1,6 +1,6 @@
 # WFLA Wall API 接口文档
 
-> 适用版本：**v0.13.0** ｜ API 版本：**v1** ｜ 皮肤契约：**5** ｜ 数据库结构：**18**
+> 适用版本：**v0.14.0** ｜ API 版本：**v1** ｜ 皮肤契约：**5** ｜ 数据库结构：**20**
 
 本文件是给前端 / 移动端 / 第三方集成开发者看的接口契约。所有接口都挂在基础路径
 `/api/v1` 之下；若站点公开地址是 `https://wflawall.zh.kg`，则完整地址是
@@ -72,9 +72,9 @@
 {
   "status": "ok",
   "time": "2026-10-25T04:00:00.000Z",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "api_version": "v1",
-  "schema_version": 18
+  "schema_version": 20
 }
 ```
 
@@ -86,7 +86,7 @@
 {
   "forum_name": "世外墙 WFLA Wall",
   "tagline": "世外中学校园论坛",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "api_version": "v1",
   "skin_contract_version": 5,
   "default_skin": "x",
@@ -157,7 +157,7 @@
 
 ### `PATCH /users/:id`
 
-需要登录。本人可改自己的资料；`admin` 及以上可改任意人。
+仅管理员和负责人可核实更正低于自身权限的其他账号资料。用户修改昵称和头像请使用 `PATCH /me/profile`。
 
 请求（两个字段至少填一个）：
 
@@ -165,7 +165,7 @@
 { "real_name": "张三", "enrollment_year": "2026" }
 ```
 
-- `real_name`：2–10 个中文字符。
+- `real_name` 支持中文及其他语言的姓名，最长 80 字符。
 - `enrollment_year`：`20xx`，本论坛约定为**入学年份**（2026 届 = 2026 年入学）。
 
 ### `POST /users/:id/password`
@@ -289,7 +289,15 @@
 
 ### `POST /register`
 
-无需认证。使用邀请码自助注册，**注册后状态为 `pending`，必须由管理员在后台手动激活**。
+无需认证。打开 `#invite=<code>` 链接后客户端自动提取邀请码。后台链接创建 `pending` 账号。同学链接通常返回 `active`，客户端随后发起登录。姓名过短、已有同名账号、入学年份早于当前年份减 12 或晚于当前年份、受邀新账号 24 小时内继续邀请，均转人工审核。重复学号、链接停用、已过期或满额时拒绝注册。
+
+### 同学邀请链接
+
+- `POST /peer-invitations` 仅限已激活且有学号的学生。无需请求体。响应包含 `item.id`、`item.code` 和 `item.expires_at`。仅授予学生成员权限，48 小时内可用一次，每 24 小时最多生成 3 条。
+- `GET /peer-invitations` 返回本人资格和可用链接。邀请人看不到申请人的学号。
+- `POST /peer-invitations/:id/revoke` 撤回本人未用链接。邀请人被禁言或封禁时，链接暂停使用。
+
+### 注册请求体
 
 请求：
 
@@ -307,7 +315,7 @@
 - `student_number`：普通邀请码要求 8 位学号，前 4 位为入学年份。学号全站唯一，可用于登录，不会公开。教师邀请码无需学号，使用响应中的 `username` 登录。
 - `nickname`：1–24 个中英文字符、数字或常用符号。
 - `avatar_data_url`：选填，可省略或传 `null`；如提供，支持 PNG / JPEG / WebP，处理后不超过 256KB。
-- 学号不会进入公开用户资料；公开展示仍使用真实姓名、入学年份、昵称和头像。
+- 学号供本人登录及管理员、负责人核查。成员可见昵称和真实姓名，游客响应不提供真实姓名字段值。
 
 响应 `201`：
 
@@ -317,14 +325,14 @@
 
 ### `POST /invitations/check` — 无需认证
 
-发送 `{ "invitation_code": "…" }`。有效且未使用的邀请码返回 `{ "account_type": "student" }` 或 `{ "account_type": "teacher" }`；检查不会消耗邀请码。
+发送 `{ "invitation_code": "…" }`。有效且未满额的链接返回 `{ "account_type": "student" }` 或 `{ "account_type": "teacher" }`。同学邀请额外返回 `peer: true`。检查不占用名额。
 
 ### `POST /invitations` — 需要 `admin`
 
 生成邀请码。请求（可选）：
 
 ```json
-{ "ttl_hours": 168, "role": "member", "account_type": "teacher" }
+{ "ttl_hours": 24, "max_uses": 30, "role": "member", "account_type": "student", "label": "校园摄影社" }
 ```
 
 `role` ∈ `member | moderator | admin`，默认 `member`。owner 可发放管理员邀请码；admin/owner 可发放监管者或成员邀请码；不能发放同级或更高权限邀请码。
@@ -332,15 +340,19 @@
 
 `account_type` 默认 `student`。设置为 `teacher` 时，`role` 必须为 `member`，教师身份不改变社区权限。
 
-`ttl_hours` 取值 1–720（最长 30 天），默认 168 小时（7 天）。
+`ttl_hours` 取值 1–720（最长 30 天），默认 168 小时（7 天）。`max_uses` 为 1 至 500 的整数，默认 1。内部备注 `label` 最长 40 字符。
 
 ### `GET /invitations` — 需要 `admin`
 
-列出最近 200 条邀请码及其使用情况。
+列出最近 200 条权限范围内的管理邀请链接。使用 `used_count` 和 `max_uses` 计算余量。每个申请成功提交时占一个名额，包括待审核申请。
+
+- `GET /invitations/:id/uses` 查询使用者、注册时间与账号状态。仅可查询权限范围内的管理链接。
+- `POST /invitations/:id/revoke` 停用剩余名额，已注册的账号及待审核申请保留。
+- `GET /admin/users/:id` 为管理员和负责人提供邀请来源、审核原因、审核人以及最近 50 位经该同学邀请注册的用户。
 
 ### `POST /users/:id/activate` — 需要 `admin`
 
-把 `pending` 用户激活为 `active`。写审计日志。
+把 `pending` 用户激活为 `active` 并写审计日志。同学邀请转人工时需要 `{ "identity_checked": true }`，邀请人不能审核自己邀请的同学。
 
 ---
 

@@ -1,6 +1,6 @@
-# WFLA Wall Chat API（v0.13.0 + Group Chat）
+# WFLA Wall Chat API（v0.14.0 + Group Chat）
 
-> 适用版本：`v0.13.0` ｜ API：`v1` ｜ Schema：`18`。
+> 适用版本：`v0.14.0` ｜ API：`v1` ｜ Schema：`20`。
 > 仅验收自托管 Node.js + SQLite；聊天实时方案为 HTTP 分页 + 5 秒增量轮询。
 
 ## 核心规则

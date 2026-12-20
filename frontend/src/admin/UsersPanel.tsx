@@ -10,7 +10,14 @@ const ROLE_RANK: Record<string, number> = { owner: 4, admin: 3, moderator: 2, me
 const STATUS_LABEL: Record<string, string> = { active: '正常', pending: '待激活', muted: '已禁言', banned: '已封禁', deleted: '已删除' };
 type Notify = (tone: 'success' | 'error', message: string) => void;
 interface AdminUser extends User { is_teacher?: 0 | 1; student_number?: string | null; session_count?: number; thread_count?: number; post_count?: number; oauth_providers?: string | null }
-interface UserDetail { user: AdminUser; oauth_accounts: { provider: string; email: string | null; linked_at: string }[]; notes: { id: string; body: string; created_at: string; author_real_name: string | null }[]; sanctions: { id: string; action: string; reason: string; created_at: string; actor_real_name: string | null }[]; counts: { sessions?: number; threads?: number; posts?: number } }
+interface UserDetail {
+  invitation?: {
+    created_by: string; label: string; is_peer: number; created_at: string; review_reason: string | null;
+    sponsor_name: string; sponsor_username: string; sponsor_status: string;
+    reviewer_name: string | null; reviewed_at: string | null;
+  } | null;
+  referrals?: { id: string; real_name: string; username: string; created_at: string }[];
+  user: AdminUser; oauth_accounts: { provider: string; email: string | null; linked_at: string }[]; notes: { id: string; body: string; created_at: string; author_real_name: string | null }[]; sanctions: { id: string; action: string; reason: string; created_at: string; actor_real_name: string | null }[]; counts: { sessions?: number; threads?: number; posts?: number } }
 
 function randomPassword() { const bytes = new Uint32Array(3); crypto.getRandomValues(bytes); return `Wf!${bytes[0].toString(36)}${bytes[1].toString(36)}${bytes[2].toString(36)}A9`; }
 function statusTone(status: string) { if (status === 'active') return 'green'; if (status === 'pending' || status === 'muted') return 'orange'; if (status === 'banned' || status === 'deleted') return 'red'; return 'neutral'; }
@@ -50,8 +57,16 @@ export function UsersPanel({ me, notify }: { me: User; notify: Notify }) {
   }, [params]);
   useEffect(() => {
     if (!selected) { setDetail(null); return; }
-    api.get<UserDetail>(`/admin/users/${selected}`).then(setDetail).catch(error => notify('error', error instanceof Error ? error.message : '无法加载详情'));
+    let current = true;
+    setDetail(null);
+    api.get<UserDetail>(`/admin/users/${selected}`).then(data => { if (current) setDetail(data); })
+      .catch(error => { if (current) { setSelected(null); notify('error', error instanceof Error ? error.message : '无法加载详情'); } });
+    return () => { current = false; };
   }, [selected]);
+
+  function openUser(id: string) {
+    setDetail(null); setSelected(id); setReason(''); setNote(''); setTempPassword('');
+  }
 
   async function run(task: () => Promise<unknown>, message: string): Promise<boolean> {
     try { await task(); notify('success', message); return true; }
@@ -77,7 +92,7 @@ export function UsersPanel({ me, notify }: { me: User; notify: Notify }) {
   async function approveUser(user: AdminUser) {
     setApproving(true);
     try {
-      if (await run(() => api.post(`/users/${user.id}/activate`), `账号已激活为${ROLE_LABEL[user.role]}`)) {
+      if (await run(() => api.post(`/users/${user.id}/activate`, { identity_checked: true }), `账号已激活为${ROLE_LABEL[user.role]}`)) {
         setSelected(current => current === user.id ? null : current);
         await load();
       }
@@ -89,7 +104,7 @@ export function UsersPanel({ me, notify }: { me: User; notify: Notify }) {
   return (
     <>
       <section className="adm-toolbar">
-        <div className="adm-search"><span>⌕</span><input value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索学号、用户名、真实姓名" aria-label="搜索账号" />{query && <button type="button" onClick={() => setQuery('')}>×</button>}</div>
+        <div className="adm-search"><span>⌕</span><input value={query} onChange={e => setQuery(e.target.value)} placeholder={canActivate ? '搜索学号、用户名、真实姓名' : '搜索用户名、真实姓名'} aria-label="搜索账号" />{query && <button type="button" onClick={() => setQuery('')}>×</button>}</div>
         <select aria-label="按角色筛选" value={role} onChange={e => setRole(e.target.value)}><option value="">全部角色</option>{Object.keys(ROLE_LABEL).filter(value => value !== 'owner' || me.role === 'owner').map(value => <option key={value} value={value}>{ROLE_LABEL[value]}</option>)}</select>
         <select aria-label="按状态筛选" value={status} onChange={e => setStatus(e.target.value)}><option value="">全部状态</option>{Object.entries(STATUS_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
         <button className="adm-secondary adm-pending-toggle" type="button" aria-pressed={status === 'pending'} onClick={() => setStatus(status === 'pending' ? '' : 'pending')}>待审核</button>
@@ -104,14 +119,14 @@ export function UsersPanel({ me, notify }: { me: User; notify: Notify }) {
               <td><div className="adm-user-cell"><span className="adm-avatar">{user.real_name.slice(-1)}</span><div><b>{user.real_name}</b><small>@{user.username}</small>
                 <small className="adm-mobile-year">{user.is_teacher ? '教师' : `${user.enrollment_year} 届`}</small>
               </div></div></td>
-              <td>{user.is_teacher ? '—' : user.student_number ?? '未录入'}</td>
+              <td>{!canActivate || user.is_teacher ? '—' : user.student_number ?? '未录入'}</td>
               <td>{user.is_teacher ? '教师' : `${user.enrollment_year} 届`}</td>
               <td><Badge tone={user.role === 'owner' ? 'blue' : user.role === 'admin' ? 'orange' : 'neutral'}>{ROLE_LABEL[user.role]}</Badge></td>
               <td><Badge tone={statusTone(user.status)}>{STATUS_LABEL[user.status]}</Badge></td>
               <td><span className="adm-oauth-mini">{user.oauth_providers ? user.oauth_providers.split(',').map(provider => <i key={provider}>{provider === 'github' ? 'GH' : 'MS'}</i>) : '—'}</span></td>
               <td>{user.session_count ?? 0}</td>
               <td><span className="adm-mini-count">{user.thread_count ?? 0} 话题 / {user.post_count ?? 0} 回复</span></td>
-              <td><button type="button" className="adm-row-action" onClick={() => { setSelected(user.id); setReason(''); setNote(''); setTempPassword(''); }}>{user.status === 'pending' ? '查看申请' : '管理'}</button></td>
+              <td><button type="button" className="adm-row-action" onClick={() => { openUser(user.id); }}>{user.status === 'pending' ? '查看申请' : '管理'}</button></td>
             </tr>
           ))}</tbody>
         </table></div>
@@ -135,13 +150,29 @@ export function UsersPanel({ me, notify }: { me: User; notify: Notify }) {
           {!manageable && <div className="adm-locked-note">你不能管理同级、更高权限或自己的账号。</div>}
           <div className="adm-detail-stats"><div><b>{detail.counts.threads ?? 0}</b><span>话题</span></div><div><b>{detail.counts.posts ?? 0}</b><span>回复</span></div><div><b>{detail.counts.sessions ?? 0}</b><span>活跃会话</span></div><div><b>{detail.oauth_accounts.length}</b><span>第三方绑定</span></div></div>
           <section className="adm-sheet-section"><header><h3>身份与权限</h3><Badge tone={statusTone(detail.user.status)}>{STATUS_LABEL[detail.user.status]}</Badge></header>
-            <div className="adm-detail-grid"><div><span>真实姓名</span><b>{detail.user.real_name}</b></div><div><span>学号</span><b>{detail.user.is_teacher ? '不适用' : detail.user.student_number ?? '未录入'}</b></div><div><span>用户名</span><b>@{detail.user.username}</b></div><div><span>身份 / 入学届别</span><b>{detail.user.is_teacher ? '教师' : detail.user.enrollment_year}</b></div><div><span>当前角色</span><b>{ROLE_LABEL[detail.user.role]}</b></div></div>
+            <div className="adm-detail-grid"><div><span>真实姓名</span><b>{detail.user.real_name}</b></div><div><span>学号</span><b>{!canActivate ? '仅管理员可见' : detail.user.is_teacher ? '不适用' : detail.user.student_number ?? '未录入'}</b></div><div><span>用户名</span><b>@{detail.user.username}</b></div><div><span>身份 / 入学届别</span><b>{detail.user.is_teacher ? '教师' : detail.user.enrollment_year}</b></div><div><span>当前角色</span><b>{ROLE_LABEL[detail.user.role]}</b></div></div>
+            {detail.invitation && <div className="adm-sponsor">
+              <b>{detail.invitation.is_peer ? '同学邀请' : '管理邀请'}{detail.invitation.label && ' · ' + detail.invitation.label}</b>
+              <p>邀请人　{detail.invitation.created_by ?
+                <button type="button" className="adm-secondary" onClick={() => openUser(detail.invitation!.created_by)}>
+                  {detail.invitation.sponsor_name} @{detail.invitation.sponsor_username} · {STATUS_LABEL[detail.invitation.sponsor_status]}
+                </button> : '原账号已移除'}</p>
+              <p>发出时间　{formatDate(detail.invitation.created_at)}</p>
+              {detail.invitation.review_reason && <p>转人工原因　{detail.invitation.review_reason}</p>}
+              {detail.invitation.reviewed_at ? <p>审核人　{detail.invitation.reviewer_name} · {formatDate(detail.invitation.reviewed_at)}</p>
+                : detail.invitation.is_peer && !detail.invitation.review_reason && <p>注册时自动激活，未核对学校名册</p>}
+            </div>}
+            {!!detail.referrals?.length && <details className="adm-sponsor">
+              <summary>最近邀请加入的同学（{detail.referrals.length}）</summary>
+              {detail.referrals.map(item => <button className="adm-secondary" type="button" key={item.id}
+                onClick={() => openUser(item.id)}>{item.real_name} · {formatDate(item.created_at)}</button>)}
+            </details>}
             {manageable && <div className="adm-action-block"><label className="adm-field"><span>操作原因</span><input value={reason} onChange={e => setReason(e.target.value)} placeholder="封禁、禁言或变更权限时填写" /></label>
               <div className="adm-action-row">
-                <select value="" onChange={e => { if (e.target.value) void run(() => api.post(`/users/${detail.user.id}/role`, { role: e.target.value, reason: reason || '管理后台变更角色' }), '角色已更新').then(ok => { if (ok) void refreshDetail(); }); }}><option value="">即时变更权限…</option>{(['member', 'moderator', 'admin'] as const).filter(value => ROLE_RANK[value] < ROLE_RANK[me.role]).map(value => <option key={value} value={value}>{ROLE_LABEL[value]}</option>)}</select>
-                {canActivate && detail.user.status === 'pending' && <button type="button" className="adm-primary" disabled={approving} onClick={() => void approveUser(detail.user)}>{approving ? '正在激活…' : '审核并激活'}</button>}{detail.user.status !== 'active' && detail.user.status !== 'pending' && <button type="button" className="adm-secondary" onClick={() => void run(() => api.post(`/users/${detail.user.id}/status`, { status: 'active', reason }), '账号已恢复').then(ok => { if (ok) void refreshDetail(); })}>恢复</button>}
+                <select disabled={detail.user.status === 'pending'} value="" onChange={e => { if (e.target.value) void run(() => api.post(`/users/${detail.user.id}/role`, { role: e.target.value, reason: reason || '管理后台变更角色' }), '角色已更新').then(ok => { if (ok) void refreshDetail(); }); }}><option value="">即时变更权限…</option>{(['member', 'moderator', 'admin'] as const).filter(value => ROLE_RANK[value] < ROLE_RANK[me.role]).map(value => <option key={value} value={value}>{ROLE_LABEL[value]}</option>)}</select>
+                {canActivate && detail.user.status === 'pending' && <button type="button" className="adm-primary" disabled={approving} onClick={() => void approveUser(detail.user)}>{approving ? '正在激活…' : detail.invitation?.is_peer ? '已核对姓名与学号，激活' : '审核并激活'}</button>}{detail.user.status !== 'active' && detail.user.status !== 'pending' && <button type="button" className="adm-secondary" onClick={() => void run(() => api.post(`/users/${detail.user.id}/status`, { status: 'active', reason }), '账号已恢复').then(ok => { if (ok) void refreshDetail(); })}>恢复</button>}
                 {detail.user.status === 'active' && <button type="button" className="adm-secondary" onClick={() => reason.trim().length > 1 && void run(() => api.post(`/users/${detail.user.id}/status`, { status: 'muted', reason }), '账号已禁言').then(ok => { if (ok) void refreshDetail(); })}>禁言</button>}
-                {detail.user.status !== 'banned' && <button type="button" className="adm-danger-ghost" onClick={() => reason.trim().length > 1 && void run(() => api.post(`/users/${detail.user.id}/status`, { status: 'banned', reason }), '账号已封禁').then(ok => { if (ok) void refreshDetail(); })}>封禁</button>}
+                {detail.user.status !== 'pending' && detail.user.status !== 'banned' && <button type="button" className="adm-danger-ghost" onClick={() => reason.trim().length > 1 && void run(() => api.post(`/users/${detail.user.id}/status`, { status: 'banned', reason }), '账号已封禁').then(ok => { if (ok) void refreshDetail(); })}>封禁</button>}
                 <button type="button" className="adm-secondary" onClick={() => void run(() => api.post(`/admin/users/${detail.user.id}/sessions/revoke`), '全部会话已撤销').then(ok => { if (ok) void refreshDetail(); })}>强制退出</button>
               </div>
             </div>}

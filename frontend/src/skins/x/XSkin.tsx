@@ -1,3 +1,4 @@
+import PeerInvites from './PeerInvites';
 import { useEffect, useRef, useState } from 'react';
 import type { NotificationItem, SkinContext, View } from '../contract';
 import { Registration, RegistrationReceipt } from './Registration';
@@ -389,6 +390,7 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
             </div>
           </div>
         </section>
+        {site.registration_enabled && me.status === 'active' && <PeerInvites key={me.id} />}
         {isAdmin && (
           <div className="x-compose-launch">
             <button type="button" className="x-secondary" onClick={() => go({ name: 'admin', tab: 'users' })}>
@@ -673,7 +675,7 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
                   <div key={user.id}>
                     <Avatar name={user.real_name} size={38} />
                     <span>
-                      <b>{user.real_name}</b>
+                      <b>{user.nickname && user.nickname !== user.real_name ? user.nickname + ' · ' : ''}{user.real_name}</b>
                       {user.enrollment_year && <small>{user.enrollment_year} 入学</small>}
                     </span>
                   </div>
@@ -735,6 +737,7 @@ export default function XSkin({ forum }: { forum: SkinContext }) {
     if (view.name === 'registrationSubmitted')
       return (
         <RegistrationReceipt
+          activated={Boolean(view.activated)}
           loginName={view.loginName}
           isTeacher={view.isTeacher}
           onContinue={() => go({ name: 'profile' })}

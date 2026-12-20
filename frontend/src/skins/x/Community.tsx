@@ -2,6 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatUser, SkinContext } from '../contract';
 import { Avatar, Empty, Icon, Modal } from './Controls';
 
+function displayNames(...values: (string | null | undefined)[]) {
+  return [...new Set(values.filter(Boolean))].join(' · ');
+}
+
 export function Community({ forum }: { forum: SkinContext }) {
   const { data, actions, forms, ui, helpers, messages } = forum;
   const { me } = forum.session;
@@ -151,7 +155,7 @@ export function Community({ forum }: { forum: SkinContext }) {
                   <Icon name="group" />
                 </span>
                 <span>
-                  <b>{item.title}</b>
+                  <b>{displayNames(item.title, item.counterpart?.real_name)}</b>
                   <small>
                     {item.last_message?.status === 'deleted'
                       ? '该消息已删除'
@@ -181,7 +185,7 @@ export function Community({ forum }: { forum: SkinContext }) {
                 size={40}
               />
               <span>
-                <b>{item.title}</b>
+                <b>{displayNames(item.title, item.counterpart?.real_name)}</b>
                 <small>
                   {item.last_message?.status === 'deleted'
                     ? '该消息已删除'
@@ -227,7 +231,7 @@ export function Community({ forum }: { forum: SkinContext }) {
               >
                 <Avatar name={user.real_name} size={40} />
                 <span>
-                  <b>{user.real_name}</b>
+                  <b>{displayNames(user.nickname, user.real_name)}</b>
                   <small>
                     {user.enrollment_year && `${user.enrollment_year} 入学 · `}
                     {ui.roleLabel[user.role] || user.role}
@@ -263,7 +267,7 @@ export function Community({ forum }: { forum: SkinContext }) {
                   </span>
                 )}
                 <div>
-                  <b>{active.title}</b>
+                  <b>{displayNames(active.title, active.counterpart?.real_name)}</b>
                   <small>
                     {active.type === 'direct'
                       ? `${active.counterpart?.enrollment_year || ''} 入学`
@@ -332,7 +336,7 @@ export function Community({ forum }: { forum: SkinContext }) {
                         <Avatar name={senderName} src={senderAvatar} size={32} />
                         <div>
                           <header>
-                            <b>{senderName}</b>
+                            <b>{displayNames(senderName, item.sender?.nickname, item.sender?.real_name)}</b>
                             {groupMember && groupMember.group_role !== 'member' && (
                               <em className="x-group-role">{roleLabel[groupMember?.group_role || 'member']}</em>
                             )}
@@ -557,9 +561,9 @@ export function Community({ forum }: { forum: SkinContext }) {
                           size={38}
                         />
                         <div>
-                          <b>{member.group_nickname || member.nickname || member.real_name}</b>
+                          <b>{displayNames(member.group_nickname, member.nickname, member.real_name)}</b>
                           <small>
-                            @{member.username} · {roleLabel[member.group_role]}
+                            {roleLabel[member.group_role]}
                           </small>
                         </div>
                         {isGroupOwner && member.user_id !== me.id && member.group_role !== 'owner' && (
@@ -668,9 +672,9 @@ export function Community({ forum }: { forum: SkinContext }) {
                 />
                 <Avatar name={user.nickname || user.real_name} src={user.avatar_data_url} size={34} />
                 <span>
-                  <b>{user.nickname || user.real_name}</b>
+                  <b>{displayNames(user.nickname, user.real_name)}</b>
                   <small>
-                    @{user.username} · {user.enrollment_year} 入学
+                    {user.enrollment_year} 入学
                   </small>
                 </span>
               </label>

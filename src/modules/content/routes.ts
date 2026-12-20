@@ -22,13 +22,20 @@ interface ThreadRow {
 function boardJson(row: BoardRow) {
   return { ...row, is_active: row.is_active === 1 };
 }
-function threadJson(row: ThreadRow) {
+function visibleAuthor(row: ThreadRow, member: boolean) {
+  if (member) return row;
+  return { ...row, author_username: '', author_real_name: '',
+    author_nickname: row.author_nickname === row.author_real_name ? null : row.author_nickname };
+}
+
+function threadJson(input: ThreadRow, member: boolean) {
+  const row = visibleAuthor(input, member);
   return {
     ...row,
     is_pinned: row.is_pinned === 1,
     like_count: Number(row.like_count ?? 0),
     liked_by_me: row.liked_by_me === 1,
-    author: row.author_username ? {
+    author: row.author_id ? {
       id: row.author_id, username: row.author_username, real_name: row.author_real_name,
       enrollment_year: row.author_enrollment_year, role: row.author_role,
       nickname: row.author_nickname ?? row.author_real_name,
@@ -75,7 +82,7 @@ contentRoutes.get('/feed', async c => {
   ).bind(viewer?.id ?? '', cursor, cursor, limit + 1).all<ThreadRow>();
   const page = (rows.results ?? []).slice(0, limit);
   return c.json({
-    items: page.map(row => ({ ...threadJson(row), board: { slug: row.board_slug, name: row.board_name } })),
+    items: page.map(row => ({ ...threadJson(row, Boolean(viewer)), board: { slug: row.board_slug, name: row.board_name } })),
     next_cursor: (rows.results ?? []).length > limit ? page[page.length - 1]?.id ?? null : null
   });
 });
@@ -124,7 +131,7 @@ contentRoutes.get('/boards/:slug/threads', async c => {
       WHERE t.board_id = ? AND t.status = 'published' AND (? IS NULL OR t.id < ?)
       ORDER BY t.is_pinned DESC, t.last_activity_at DESC, t.id DESC LIMIT ?`
   ).bind(viewer?.id ?? '', board.id, cursor ?? null, cursor ?? null, limit + 1).all<ThreadRow>();
-  const items = (rows.results ?? []).slice(0, limit).map(threadJson);
+  const items = (rows.results ?? []).slice(0, limit).map(row => threadJson(row, Boolean(viewer)));
   const hasMore = (rows.results ?? []).length > limit;
   return c.json({ items, next_cursor: hasMore ? items[items.length - 1]?.id ?? null : null });
 });
@@ -183,8 +190,8 @@ contentRoutes.get('/threads/:id', async c => {
       WHERE p.thread_id = ? AND p.status = 'published' ORDER BY p.floor_number LIMIT 200`
   ).bind(id).all<ThreadRow & { content_markdown: string; content_html: string; floor_number: number }>();
   return c.json({
-    item: threadJson(row),
-    posts: (posts.results ?? []).map(post => ({
+    item: threadJson(row, Boolean(viewer)),
+    posts: (posts.results ?? []).map(row => visibleAuthor(row, Boolean(viewer))).map(post => ({
       ...post, author: {
         id: post.author_id, username: post.author_username, real_name: post.author_real_name,
         enrollment_year: post.author_enrollment_year, role: post.author_role,
@@ -343,7 +350,7 @@ contentRoutes.get('/bookmarks', async c => {
        LEFT JOIN user_profiles up ON up.user_id = u.id
       WHERE b.user_id = ? AND t.status != 'deleted' ORDER BY b.created_at DESC LIMIT 100`
   ).bind(actor.id, actor.id).all<ThreadRow>();
-  return c.json({ items: (rows.results ?? []).map(threadJson) });
+  return c.json({ items: (rows.results ?? []).map(row => threadJson(row, true)) });
 });
 
 contentRoutes.put('/reactions', async c => {
@@ -405,11 +412,13 @@ contentRoutes.get('/search', async c => {
        FROM posts p JOIN threads t ON t.id = p.thread_id
       WHERE p.status = 'published' AND t.status = 'published' AND p.content_markdown LIKE ? ORDER BY p.created_at DESC LIMIT 20`
   ).bind(pattern).all<{ id: string; thread_id: string; floor_number: number; created_at: string; thread_title: string }>();
-  const users = await c.env.DB.prepare(
-    `SELECT id, username, real_name, enrollment_year, role FROM users WHERE status = 'active' AND (username LIKE ? OR real_name LIKE ?) LIMIT 20`
-  ).bind(pattern, pattern).all<{ id: string; username: string; real_name: string; enrollment_year: string; role: string }>();
+  const users = viewer ? await c.env.DB.prepare(
+    `SELECT u.id, u.real_name, p.nickname, u.enrollment_year, u.role
+       FROM users u LEFT JOIN user_profiles p ON p.user_id = u.id
+      WHERE u.status = 'active' AND (u.real_name LIKE ? OR p.nickname LIKE ?) LIMIT 20`
+  ).bind(pattern, pattern).all() : { results: [] };
   return c.json({
-    threads: (threads.results ?? []).map(threadJson),
+    threads: (threads.results ?? []).map(row => threadJson(row, Boolean(viewer))),
     posts: posts.results ?? [],
     users: users.results ?? []
   });

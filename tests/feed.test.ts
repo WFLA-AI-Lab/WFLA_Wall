@@ -48,6 +48,15 @@ beforeEach(async () => {
 afterEach(async () => { await mf.dispose(); });
 
 describe('public feed', () => {
+  it('keeps member names out of guest JSON including flat author fields', async () => {
+    for (const path of ['/feed', '/boards/board-a/threads', '/threads/thread-a', '/search?q=测试', '/users/author']) {
+      const guest = await app.request('/api/v1' + path, {}, env);
+      expect(guest.status).toBe(200);
+      expect(await guest.text()).not.toContain('测试同学');
+      const member = await app.request('/api/v1' + path, { headers: { Cookie: 'wfla_session=feed-token' } }, env);
+      expect(await member.text()).toContain('测试同学');
+    }
+  });
   it('returns only published threads from active boards with stable pagination', async () => {
     const first = await app.request('/api/v1/feed?limit=1', {}, env);
     expect(first.status).toBe(200);

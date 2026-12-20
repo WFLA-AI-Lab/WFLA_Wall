@@ -158,8 +158,9 @@ identityRoutes.post('/users/:id/role', async c => {
   const actor = await requireUser(c);
   requireRole(actor, 'admin');
   const targetId = c.req.param('id');
-  const target = await c.env.DB.prepare('SELECT id, role FROM users WHERE id = ?').bind(targetId).first<{ id: string; role: SessionUser['role'] }>();
+  const target = await c.env.DB.prepare('SELECT id, role, status FROM users WHERE id = ?').bind(targetId).first<Pick<SessionUser, 'id' | 'role' | 'status'>>();
   if (!target) throw new AppError('NOT_FOUND', '用户不存在');
+  if (target.status === 'pending') throw badRequest('请先审核账号再变更角色');
   assertCanManage(actor, targetId, target.role, '修改');
   const body = await c.req.json().catch(() => null);
   const newRole = String(body?.role ?? '') as SessionUser['role'];
@@ -180,7 +181,7 @@ identityRoutes.get('/users/:id', async c => {
   return c.json({
     user: {
       id: row.id,
-      real_name: row.real_name,
+      real_name: viewer ? row.real_name : '',
       enrollment_year: row.enrollment_year,
       role: row.role,
       status: row.status,
@@ -195,10 +196,10 @@ identityRoutes.patch('/users/:id', async c => {
   const targetId = c.req.param('id');
   const row = await c.env.DB.prepare('SELECT id, role FROM users WHERE id = ?').bind(targetId).first<{ id: string; role: SessionUser['role'] }>();
   if (!row) throw new AppError('NOT_FOUND', '用户不存在');
-  if (actor.id !== targetId) {
-    if (!isAdmin(actor)) throw new AppError('FORBIDDEN', '只能修改自己的资料');
-    assertCanManage(actor, targetId, row.role, '修改');
+  if (!isAdmin(actor) || actor.id === targetId) {
+    throw new AppError('FORBIDDEN', '实名资料需由管理员核实更正，昵称可在个人资料中修改');
   }
+  assertCanManage(actor, targetId, row.role, '修改');
   const body = await c.req.json().catch(() => null);
   if (!body) throw badRequest('请求体不能为空');
   const realName = body.real_name === undefined ? undefined : realNameSchema.parse(body.real_name);
@@ -207,6 +208,9 @@ identityRoutes.patch('/users/:id', async c => {
   await c.env.DB.prepare(
     'UPDATE users SET real_name = COALESCE(?, real_name), enrollment_year = COALESCE(?, enrollment_year), updated_at = ? WHERE id = ?'
   ).bind(realName ?? null, enrollmentYear ?? null, nowIso(), targetId).run();
+  await insertAudit(c.env, actor.id, 'user.identity_update', 'user', targetId, '管理员更正实名资料', {
+    changed_name: realName !== undefined, changed_year: enrollmentYear !== undefined
+  });
   return c.json({ success: true });
 });
 
@@ -215,6 +219,7 @@ identityRoutes.post('/users', async c => {
   requireRole(actor, 'admin');
   const body = await c.req.json().catch(() => null);
   const username = usernameSchema.parse(body?.username);
+  if (/^20\d{6}$/.test(username)) throw badRequest('学号仅用于学生邀请注册，请另设用户名');
   const password = passwordSchema.parse(body?.password);
   const realName = realNameSchema.parse(body?.real_name);
   const enrollmentYear = enrollmentYearSchema.parse(body?.enrollment_year);
@@ -253,18 +258,21 @@ identityRoutes.post('/users/:id/status', async c => {
   const actor = await requireUser(c);
   requireRole(actor, 'moderator');
   const targetId = c.req.param('id');
-  const target = await c.env.DB.prepare('SELECT role FROM users WHERE id = ?').bind(targetId).first<{ role: SessionUser['role'] }>();
+  const target = await c.env.DB.prepare('SELECT role, status FROM users WHERE id = ?').bind(targetId).first<Pick<SessionUser, 'role' | 'status'>>();
   if (!target) throw new AppError('NOT_FOUND', '用户不存在');
   assertCanManage(actor, targetId, target.role, '操作');
+  if (target.status === 'pending') throw new AppError('FORBIDDEN', '待审核账号须由管理员核实并激活');
   const body = await c.req.json().catch(() => null);
   const status = (body?.status ?? '') as SessionUser['status'];
-  if (!['active','muted','banned','pending'].includes(status)) throw badRequest('状态无效');
+  if (!['active','muted','banned'].includes(status)) throw badRequest('状态无效');
   const expiresAt = status === 'muted' || status === 'banned'
     ? (body?.expires_at ? new Date(body.expires_at).toISOString() : null)
     : null;
   if (expiresAt && new Date(expiresAt).getTime() <= Date.now()) throw badRequest('临时处罚结束时间必须晚于当前时间');
   const timestamp = nowIso();
-  await c.env.DB.prepare('UPDATE users SET status = ?, updated_at = ? WHERE id = ?').bind(status, timestamp, targetId).run();
+  const changed = await c.env.DB.prepare('UPDATE users SET status = ?, updated_at = ? WHERE id = ? AND status = ?')
+    .bind(status, timestamp, targetId, target.status).run();
+  if (!changed.meta.changes) throw conflict('账号状态已变更，请刷新');
   if (status === 'muted' || status === 'banned' || status === 'active') {
     await c.env.DB.prepare('INSERT INTO sanctions (id, user_id, actor_id, action, reason, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(createId(), targetId, actor.id, status === 'active' ? 'restore' : status === 'muted' ? 'mute' : 'ban', String(body?.reason ?? ''), expiresAt, timestamp).run();

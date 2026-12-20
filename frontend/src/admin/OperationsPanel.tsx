@@ -6,6 +6,8 @@ import { copyText } from './clipboard';
 import { ManualCopyDialog } from './ManualCopyDialog';
 
 type Notify = (tone: 'success' | 'error', message: string) => void;
+interface LinkUse { id: string; real_name: string; username: string; status: string; used_at: string }
+const statusLabels: Record<string, string> = { pending: '待审核', active: '已激活', muted: '已禁言', banned: '已封禁', deleted: '已删除' };
 type InvitationKind = InvitationRole | 'teacher';
 type Mode = 'invitations' | 'announcements' | 'audit';
 interface AuditItem { id: string; action: string; target_type: string; target_id: string; reason: string; created_at: string; actor_real_name?: string | null; actor_username?: string | null }
@@ -13,7 +15,7 @@ interface AdminAnnouncement extends Announcement { author_real_name: string; sta
 interface BoardItem { id: string; name: string; slug: string; description: string }
 
 const ACTION_LABEL: Record<string, string> = {
-  'user.create': '创建账号', 'user.activate': '激活账号', 'user.role_change': '变更角色', 'user.status_change': '变更状态',
+  'user.identity_update': '更正实名资料', 'user.create': '创建账号', 'user.activate': '激活账号', 'user.role_change': '变更角色', 'user.status_change': '变更状态',
   'user.password_reset': '重置密码', 'user.sessions_revoke': '撤销会话', 'user.note_create': '添加备注',
   'invitation.create': '生成邀请码', 'invitation.register': '使用邀请码注册', 'invitation.revoke': '吊销邀请码', 'report.resolve': '处理举报', 'report.reject': '驳回举报',
   'report.assign': '分配举报', 'thread.status_change': '变更话题状态', 'thread.delete': '删除动态', 'post.status_change': '变更回复状态', 'post.edit': '编辑回复', 'post.delete': '删除评论',
@@ -23,10 +25,13 @@ const ACTION_LABEL: Record<string, string> = {
 
 export function OperationsPanel({ mode, me, notify }: { mode: Mode; me: User; notify: Notify }) {
   const [invitations, setInvitations] = useState<InvitationItem[]>([]);
-  const [ttl, setTtl] = useState(168);
+  const [ttl, setTtl] = useState('168');
+  const [limit, setLimit] = useState('1');
+  const [label, setLabel] = useState('');
+  const [usage, setUsage] = useState<{ id: string; items: LinkUse[] } | null>(null);
   const [invitationRole, setInvitationRole] = useState<InvitationKind>('member');
   const invitationRoles: InvitationKind[] = me.role === 'owner' ? ['member', 'teacher', 'moderator', 'admin'] : ['member', 'teacher', 'moderator'];
-  const invitationRoleLabel: Record<InvitationKind, string> = { member: '成员邀请码', teacher: '教师邀请码', moderator: '监管者邀请码', admin: '管理员邀请码' };
+  const invitationRoleLabel: Record<InvitationKind, string> = { member: '学生成员', teacher: '教师成员', moderator: '监管者', admin: '管理员' };
   const [announcements, setAnnouncements] = useState<AdminAnnouncement[]>([]);
   const [boards, setBoards] = useState<BoardItem[]>([]);
   const [announcement, setAnnouncement] = useState({ title: '', content: '', level: 'normal', ends_at: '' });
@@ -38,33 +43,42 @@ export function OperationsPanel({ mode, me, notify }: { mode: Mode; me: User; no
   const [issuing, setIssuing] = useState(false);
 
   async function run(task: () => Promise<unknown>, message: string) {
-    try { await task(); notify('success', message); return true; }
+    try { await task(); if (message) notify('success', message); return true; }
     catch (error) { notify('error', error instanceof Error ? error.message : '操作失败'); return false; }
   }
   async function loadInvitations() { setInvitations((await api.get<{ items: InvitationItem[] }>('/invitations')).items); }
-  async function copyInvitation(item: InvitationItem, asLink = true) {
+  async function toggleUsage(id: string) {
+    if (usage?.id === id) { setUsage(null); return; }
+    try {
+      const { items } = await api.get<{ items: LinkUse[] }>(`/invitations/${id}/uses`);
+      setUsage({ id, items });
+    } catch (error) { notify('error', (error as Error).message); }
+  }
+  async function copyInvitation(item: InvitationItem) {
     const url = new URL(window.location.pathname, window.location.origin);
     url.hash = new URLSearchParams({ invite: item.code }).toString();
-    const label = asLink ? '邀请链接' : '邀请码';
-    const text = asLink ? url.href : item.code;
+    const label = '邀请链接';
+    const text = url.href;
     if (await copyText(text) === 'copied') notify('success', `${label}已复制`);
     else setManualCopy({ text, label });
   }
   async function issueInvitation() {
+    if (issuing) return;
     setIssuing(true);
     const teacher = invitationRole === 'teacher';
     const ok = await run(async () => {
       const { item } = await api.post<{ item: InvitationItem }>('/invitations', {
-        ttl_hours: ttl, role: teacher ? 'member' : invitationRole, account_type: teacher ? 'teacher' : 'student'
+        ttl_hours: Number(ttl), max_uses: Number(limit), label, role: teacher ? 'member' : invitationRole, account_type: teacher ? 'teacher' : 'student'
       });
       setInvitations(current => [{ ...item, created_at: new Date().toISOString() }, ...current]);
-    }, '邀请码已生成');
+      await copyInvitation(item);
+    }, '');
     setIssuing(false);
     if (ok) await loadInvitations().catch(error => notify('error', (error as Error).message));
   }
   async function revokeInvitation(id: string) {
-    if (!window.confirm('吊销这个邀请码？受邀人将无法用它注册。')) return;
-    if (await run(() => api.post(`/invitations/${id}/revoke`), '邀请码已吊销')) {
+    if (!window.confirm('停用此链接的剩余名额？已经提交的申请和已激活的账号不受影响。')) return;
+    if (await run(() => api.post(`/invitations/${id}/revoke`), '链接已停用')) {
       setInvitations(current => current.map(item => item.id === id ? { ...item, revoked_at: new Date().toISOString() } : item));
     }
   }
@@ -90,22 +104,75 @@ export function OperationsPanel({ mode, me, notify }: { mode: Mode; me: User; no
   if (mode === 'invitations') {
     return (
       <>
-        <section className="adm-toolbar adm-invite-toolbar">
-          <label className="adm-inline-field">身份<select value={invitationRole} onChange={event => setInvitationRole(event.target.value as InvitationKind)}>{invitationRoles.map(role => <option key={role} value={role}>{invitationRoleLabel[role]}</option>)}</select></label>
-          <label className="adm-inline-field">有效期<select value={ttl} onChange={event => setTtl(Number(event.target.value))}><option value={24}>1 天</option><option value={168}>7 天</option><option value={720}>30 天</option></select></label>
-          <button type="button" className="adm-primary push" disabled={issuing} onClick={() => void issueInvitation()}>{issuing ? '正在生成…' : '生成邀请码'}</button>
-        </section>
+        <form className="adm-card link-builder" onSubmit={event => { event.preventDefault(); void issueInvitation(); }}>
+          <header><h3>创建邀请链接</h3></header>
+          <div className="link-fields">
+            <label className="adm-field"><span>受邀身份与权限</span>
+              <select value={invitationRole} onChange={event => setInvitationRole(event.target.value as InvitationKind)}>
+                {invitationRoles.map(role => <option key={role} value={role}>{invitationRoleLabel[role]}</option>)}
+              </select>
+            </label>
+            <label className="adm-field"><span>使用人数上限</span>
+              <input type="number" inputMode="numeric" min="1" max="500" step="1" required
+                value={limit} onChange={e => setLimit(e.target.value)} />
+            </label>
+            <label className="adm-field"><span>有效期（小时）</span>
+              <input type="number" inputMode="numeric" min="1" max="720" step="1" required
+                value={ttl} onChange={e => setTtl(e.target.value)} />
+            </label>
+            <label className="adm-field"><span>内部备注（选填）</span>
+              <input value={label} maxLength={40} placeholder="例如 高一社团招新" onChange={e => setLabel(e.target.value)} />
+            </label>
+          </div>
+          <div className="link-presets">
+            {[[1, '1 小时'], [24, '1 天'], [168, '7 天'], [720, '30 天']].map(([hours, text]) =>
+              <button key={hours} type="button" aria-pressed={Number(ttl) === hours}
+                onClick={() => setTtl(String(hours))}>{text}</button>)}
+          </div>
+          <footer>
+            <div>
+              <b>{invitationRoleLabel[invitationRole]} · 最多 {limit || '—'} 人 · {ttl || '—'} 小时</b>
+              <p>提交即占用名额。{invitationRole === 'admin' ? '仅负责人可审核并授予管理员权限。' :
+                invitationRole === 'moderator' ? '请仅向监管团队发送，审核后授予监管权限。' : '管理员审核通过后激活账号。'}</p>
+            </div>
+            <button type="submit" className="adm-primary" disabled={issuing}>{issuing ? '正在生成…' : '生成并复制链接'}</button>
+          </footer>
+        </form>
         <section className="adm-card">
-          <header><h3>邀请记录</h3></header>
-          {invitations.length === 0 ? <div className="adm-empty"><p>还没有邀请码</p></div> : <ul className="adm-invite-list">
+          <header><h3>邀请记录</h3>
+            <button type="button" className="adm-secondary" onClick={() => {
+              setUsage(null);
+              void loadInvitations().catch(error => notify('error', error.message));
+            }}>刷新</button>
+          </header>
+          {!invitations.length ? <div className="adm-empty"><p>还没有邀请链接</p></div> : <ul className="adm-invite-list">
             {invitations.map(item => {
-              const expired = item.expires_at && new Date(item.expires_at).getTime() <= Date.now();
-              const status = item.used_by ? '已使用' : item.revoked_at ? '已吊销' : expired ? '已过期' : '可用';
+              const expired = item.expires_at && Date.parse(item.expires_at) <= Date.now();
+              const used = item.used_count ?? Number(Boolean(item.used_by));
+              const max = item.max_uses ?? 1;
+              const status = item.revoked_at ? '已停用' : used >= max ? '已用完' : expired ? '已过期' : '可用';
               return <li key={item.id}>
-                <div><b>{invitationRoleLabel[item.account_type === 'teacher' ? 'teacher' : item.role]}</b> <Badge tone={status === '可用' ? 'green' : 'neutral'}>{status}</Badge><p>{formatDate(item.created_at)} 创建{item.expires_at && ` · ${formatDate(item.expires_at)} 到期`}</p></div>
-                {status === '可用' && <div className="adm-invite-actions">
-                  <button type="button" className="adm-secondary" onClick={() => void copyInvitation(item)}>复制链接</button>
-                  <details><summary>更多</summary><div><button type="button" className="adm-secondary" onClick={() => void copyInvitation(item, false)}>复制邀请码</button><button type="button" className="adm-danger-ghost" onClick={() => void revokeInvitation(item.id)}>吊销</button></div></details>
+                <div className="link-info">
+                  <b>{item.label || invitationRoleLabel[item.account_type === 'teacher' ? 'teacher' : item.role]}</b>{' '}
+                  <Badge tone={status === '可用' ? 'green' : 'neutral'}>{status}</Badge>
+                  <p>{item.label && (invitationRoleLabel[item.account_type === 'teacher' ? 'teacher' : item.role] + ' · ')}
+                    已使用 {used} / {max} 人{status === '可用' && ' · 剩余 ' + (max - used) + ' 人'}</p>
+                  <progress max={max} value={used} aria-label="名额使用情况" />
+                  <p>{formatDate(item.created_at)} 创建{item.expires_at && ' · ' + formatDate(item.expires_at) + ' 到期'}</p>
+                </div>
+                <div className="adm-invite-actions">
+                  {used > 0 && <button type="button" className="adm-secondary" aria-expanded={usage?.id === item.id}
+                    onClick={() => void toggleUsage(item.id)}>{usage?.id === item.id ? '收起记录' : '使用记录'}</button>}
+                  {status === '可用' && <>
+                    <button type="button" className="adm-secondary" onClick={() => void copyInvitation(item)}>复制链接</button>
+                    <button type="button" className="adm-danger-ghost" onClick={() => void revokeInvitation(item.id)}>停用</button>
+                  </>}
+                </div>
+                {usage?.id === item.id && <div className="link-uses">
+                  {usage.items.map(entry => <div key={entry.id}>
+                    <b>{entry.real_name} @{entry.username}</b>
+                    <span>{statusLabels[entry.status] ?? entry.status} · {formatDate(entry.used_at)}</span>
+                  </div>)}
                 </div>}
               </li>;
             })}

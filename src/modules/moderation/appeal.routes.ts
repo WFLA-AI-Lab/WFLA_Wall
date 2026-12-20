@@ -67,7 +67,7 @@ appealRoutes.post('/appeals/:id/approve', async c => {
   await c.env.DB.batch([
     c.env.DB.prepare(`UPDATE appeals SET status = 'approved', resolution = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?`)
       .bind(reason, actor.id, timestamp, id),
-    c.env.DB.prepare(`UPDATE users SET status = 'active', updated_at = ? WHERE id = ?`)
+    c.env.DB.prepare(`UPDATE users SET status = 'active', updated_at = ? WHERE id = ? AND status IN ('muted', 'banned')`)
       .bind(timestamp, appeal.user_id),
     c.env.DB.prepare(`UPDATE sanctions SET resolved_at = ? WHERE id = ?`)
       .bind(timestamp, appeal.sanction_id)

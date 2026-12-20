@@ -1,3 +1,4 @@
+import Splash from './Splash';
 /**
  * App.tsx — the container.
  *
@@ -103,7 +104,7 @@ const ADMIN_TABS: { key: AdminTab; en: string; zh: string }[] = [
 const FALLBACK_SITE: SiteConfig = {
   forum_name: '世外墙 WFLA Wall',
   tagline: '世外中学校园论坛',
-  version: '0.13.0',
+  version: '0.14.0',
   api_version: 'v1',
   skin_contract_version: 5,
   default_skin: 'x',
@@ -187,9 +188,9 @@ export default function App() {
     if (view.name !== 'register' || !/^[a-f0-9]{32}$/.test(invitationCode)) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      api.post<{ account_type: InvitationAccountType }>('/invitations/check', { invitation_code: invitationCode })
+      api.post<{ account_type: InvitationAccountType; peer?: boolean }>('/invitations/check', { invitation_code: invitationCode })
         .then(data => {
-          if (!cancelled) setCheckedInvitation({ code: invitationCode, accountType: data.account_type });
+          if (!cancelled) setCheckedInvitation({ code: invitationCode, accountType: data.account_type, peer: Boolean(data.peer) });
         })
         .catch(error => {
           if (!cancelled) setCheckedInvitation({ code: invitationCode, error: error.message });
@@ -421,12 +422,14 @@ export default function App() {
   }
 
   async function loadForumContent() {
+    const epoch = accountEpoch.current;
     try { const d = await api.get<{ items: Board[] }>('/boards'); setBoards(d.items); } catch { setBoards([]); }
     try {
       const d = await api.get<{ items: Thread[]; next_cursor: string | null }>('/feed?limit=20');
+      if (epoch !== accountEpoch.current) return;
       setFeed(d.items); setFeedCursor(d.next_cursor);
     } catch (e) { setError((e as Error).message); }
-    try { const d = await api.get<{ items: Announcement[] }>('/announcements'); setAnnouncements(d.items); } catch { setAnnouncements([]); }
+    try { const d = await api.get<{ items: Announcement[] }>('/announcements'); if (epoch === accountEpoch.current) setAnnouncements(d.items); } catch { setAnnouncements([]); }
   }
 
   async function loadBase() {
@@ -492,9 +495,11 @@ export default function App() {
 
   async function loadMoreFeed() {
     if (!feedCursor || feedBusy) return;
+    const epoch = accountEpoch.current;
     setFeedBusy(true);
     try {
       const d = await api.get<{ items: Thread[]; next_cursor: string | null }>(`/feed?limit=20&cursor=${encodeURIComponent(feedCursor)}`);
+      if (epoch !== accountEpoch.current) return;
       setFeed(current => [...current, ...d.items]); setFeedCursor(d.next_cursor);
     } catch (e) { setError((e as Error).message); }
     finally { setFeedBusy(false); }
@@ -853,20 +858,25 @@ export default function App() {
     () => { setError(''); setSuccess(''); });
   const openThread = navigation.enter;
 
+  async function startSession(loginName: string, loginPassword: string, joining = false) {
+    const { user } = await api.post<{ user: User }>('/login', { username: loginName, password: loginPassword });
+    accountEpoch.current++;
+    setMe(user);
+    setView(current => joining || current.name === 'profile' || current.name === 'login' ? { name: 'home' } : current);
+    setSuccess(joining ? '账号已激活，欢迎加入世外墙！' : '登录成功');
+    setUsername(''); setPassword('');
+    await loadProfile(user);
+    await adoptAccountSkin();
+    await loadForumContent();
+  }
+
   async function login(event: React.FormEvent) {
     event.preventDefault();
     if (loginPending) return;
     setLoginPending(true);
     setError('');
     try {
-      const d = await api.post<{ user: User }>('/login', { username, password });
-      setMe(d.user);
-      setView(current => current.name === 'profile' || current.name === 'login' ? { name: 'home' } : current);
-      setSuccess('登录成功');
-      setUsername(''); setPassword('');
-      await loadProfile(d.user);
-      await adoptAccountSkin();
-      await loadForumContent();
+      await startSession(username, password);
     } catch (e) { setError((e as Error).message); }
     finally { setLoginPending(false); }
   }
@@ -882,14 +892,13 @@ export default function App() {
     setReportTarget(null);
     setSearchBusy(false); setSearchQuery(''); setSearchResults(null); setSearchResultQuery(null);
     setNotifications([]); setPosts([]); setThreads([]); setChatBusy(false);
-    setFeed(items => items.map(item => ({ ...item, liked_by_me: false })));
+    setFeed([]); setAnnouncements([]); setFeedCursor(null);
     setMe(null); setView({ name: 'home' }); setSuccess(''); setError('');
     setProfile(null); setProfileForm({ nickname: '', avatar_data_url: null });
     setNewTitle(''); setNewContent(''); setComposeBoard(''); clearReplies(); clearChats();
     setActiveSkin(FALLBACK_SKIN_ID);
-    if (!site.guest_read_enabled) {
-      setBoards([]); setFeed([]); setFeedCursor(null); setAnnouncements([]);
-    }
+    if (site.guest_read_enabled) void loadForumContent();
+    else setBoards([]);
     try { window.localStorage.removeItem(SKIN_STORAGE_KEY); } catch { /* storage may be unavailable */ }
     setSkinPreferenceStatus('guest');
   }
@@ -923,14 +932,20 @@ export default function App() {
     setRegistrationPending(true);
     setError('');
     try {
-      const { item } = await api.post<{ item: { username: string; is_teacher: boolean } }>('/register', {
+      const { item } = await api.post<{ item: { username: string; is_teacher: boolean; status: string } }>('/register', {
         ...regForm, student_number: invitationCheck.accountType === 'teacher' ? undefined : regForm.student_number
       });
       const loginName = item.is_teacher ? item.username : regForm.student_number;
       setUsername(loginName);
       setRegForm({ invitation_code: '', student_number: '', password: '', real_name: '', nickname: '', avatar_data_url: null });
       setSuccess('');
-      setView({ name: 'registrationSubmitted', loginName, isTeacher: item.is_teacher });
+      if (item.status === 'active' && !me) {
+        try {
+          await startSession(loginName, regForm.password, true);
+          return;
+        } catch { /* Registration succeeded. Offer a manual login if the session failed. */ }
+      }
+      setView({ name: 'registrationSubmitted', loginName, isTeacher: item.is_teacher, activated: item.status === 'active' });
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -1243,6 +1258,7 @@ export default function App() {
 
   return (
     <SkinErrorBoundary>
+      <Splash />
       <Suspense fallback={<div style={{ padding: '2rem', textAlign: 'center' }}>正在加载界面…</div>}>
         <Skin forum={forum} />
       </Suspense>

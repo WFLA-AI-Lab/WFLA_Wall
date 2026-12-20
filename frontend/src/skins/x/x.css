@@ -361,3 +361,15 @@ body:has(dialog[open]){overflow:hidden}
   .x-app .quick-compose{gap:6px}
   .reactions{font-size:.82rem}
 }
+
+.peer-links {padding:16px;border-bottom:1px solid var(--line,#eff3f4);font-size:14px}
+.peer-heading,.peer-heading b,.peer-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.peer-heading {justify-content:space-between}
+.peer-heading b {font-size:17px}
+.peer-links p {margin:8px 0 0;line-height:1.55;color:#536471}
+.peer-links [role=status],.peer-row button {color:#0968ad}
+.peer-links summary,.peer-row button {padding:10px 0;cursor:pointer;font-weight:600}
+.peer-row span {margin-right:auto;font-size:13px}
+.peer-links input {width:100%;padding:8px;margin-top:8px}
+.x-password-input input {flex:1;min-width:0}
+.x-password-input button {flex:none;white-space:nowrap}

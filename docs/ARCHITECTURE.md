@@ -1,8 +1,8 @@
 # WFLA Wall 架构 / WFLA Wall Architecture
 
-> 本文档面向协作者（后端、前端、运维），描述现行 **v0.13.0** 的真实架构——
+> 本文档面向协作者（后端、前端、运维），描述现行 **v0.14.0** 的真实架构——
 > 不是早期设想，而是仓库里实际运行的东西。
-> This document describes the architecture as it actually ships in v0.13.0 —
+> This document describes the architecture as it actually ships in v0.14.0 —
 > not the early design sketch, but what the repository runs today.
 
 ---
@@ -65,7 +65,7 @@
 `atLeast(role, required)`。默认拒绝；`admin` 以上才能改别人数据；`owner`
 才能改站点级配置。所有敏感操作写 `audit_logs`。
 
-**数据模型 / Data model**: 单一 SQLite 文件。核心表（当前 `SCHEMA_VERSION = 18`）：
+**数据模型 / Data model**: 单一 SQLite 文件。核心表（当前 `SCHEMA_VERSION = 20`）：
 
 - `users` — 用户与身份（真实姓名、受保护学号、入学届别、角色、状态）
 - `sessions` — 会话（仅存哈希）
@@ -74,7 +74,8 @@
 - `notifications` — 站内通知
 - `announcements` — 全站公告
 - `audit_logs` — 敏感操作
-- `invitations` — **v0.4 扩展**：一次性邀请码、有效期、目标角色（member / moderator / admin）、使用与吊销状态
+- `invitations` 保存邀请人、渠道、权限、人数、有效期与停用状态。单人链接和满额链接的 `used_by` 为最后一个注册账号。
+- `invitation_uses` 逐条记录使用者。写入账号、个人资料、使用记录和满额标记在同一事务内完成。
 - `oauth_providers` / `oauth_states` — 第三方登录与一次性 OAuth state
 - `app_settings` — 运行时配置（含加密的 OAuth Secret）
 - `user_preferences` — **v0.2 新增**：每用户偏好（当前 `skin_id`）
@@ -142,9 +143,9 @@ DOM
 
 | 字段 | 含义 | 当前 |
 | --- | --- | --- |
-| `APP_VERSION` | 应用整体版本 | 0.13.0 |
+| `APP_VERSION` | 应用整体版本 | 0.14.0 |
 | `API_VERSION` | HTTP 契约版本（破坏性变更才 bump） | v1 |
-| `SCHEMA_VERSION` | 数据库结构（= 最高迁移序号） | 18 |
+| `SCHEMA_VERSION` | 数据库结构（= 最高迁移序号） | 20 |
 | `SKIN_CONTRACT_VERSION` | 皮肤契约版本（独立于 API） | 5 |
 
 规则：契约只增不改 → 不 bump；重命名/删除/改语义 → bump。

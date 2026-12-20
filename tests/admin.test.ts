@@ -10,7 +10,7 @@ let env: Env;
 let mf: Awaited<ReturnType<typeof createTestEnv>>['mf'];
 
 async function migrate() {
-  const files = ['0001_init.sql', '0002_invitations_external_auth.sql', '0003_microsoft_oauth.sql', '0004_engagement.sql', '0005_oauth_providers.sql', '0006_app_settings.sql', '0007_site_settings.sql', '0008_user_preferences.sql', '0009_user_profiles.sql', '0010_admin_console.sql', '0011_enrollment_year.sql', '0012_invitation_roles.sql', '0013_moderation_automation.sql', '0014_chat.sql', '0015_claude_skin.sql', '0016_group_chat_management.sql', '0017_student_registration_profile.sql', '0018_teacher_invitations.sql'];
+  const files = ['0001_init.sql', '0002_invitations_external_auth.sql', '0003_microsoft_oauth.sql', '0004_engagement.sql', '0005_oauth_providers.sql', '0006_app_settings.sql', '0007_site_settings.sql', '0008_user_preferences.sql', '0009_user_profiles.sql', '0010_admin_console.sql', '0011_enrollment_year.sql', '0012_invitation_roles.sql', '0013_moderation_automation.sql', '0014_chat.sql', '0015_claude_skin.sql', '0016_group_chat_management.sql', '0017_student_registration_profile.sql', '0018_teacher_invitations.sql', '0019_peer_invitations.sql', '0020_invitation_uses.sql'];
   for (const file of files) {
     const sql = readFileSync(`src/migrations/${file}`, 'utf8');
     for (const statement of sql.split(/;\s*(?:\r?\n|$)/).map(value => value.replace(/^\s*--.*$/gm, '').trim()).filter(value => value && !/^PRAGMA\b/i.test(value))) {
@@ -244,5 +244,126 @@ describe('role-bearing invitations', () => {
     const issued = await app.request('/api/v1/invitations', { method: 'POST', headers: { ...cookie(owner), ...json({}) }, body: JSON.stringify({ ttl_hours: 168 }) }, env);
     const body = await issued.json() as { item: { role: string } };
     expect(body.item.role).toBe('member');
+  });
+});
+
+describe('student invitation links', () => {
+  const post = (path: string, token = '', body = {}) => app.request('/api/v1' + path, {
+    method: 'POST', headers: { ...cookie(token), ...json({}) }, body: JSON.stringify(body)
+  }, env);
+  const get = (path: string, token: string) => app.request('/api/v1' + path, { headers: cookie(token) }, env);
+  async function sponsor() {
+    const token = await user('peer', 'peer', 'member');
+    await env.DB.prepare("UPDATE users SET student_number = '20250020' WHERE id = 'peer'").run();
+    return token;
+  }
+  async function issue(token: string) {
+    const result = await post('/peer-invitations', token, { role: 'admin', account_type: 'teacher' });
+    expect(result.status).toBe(201);
+    return (await result.json() as { item: { code: string; id: string } }).item;
+  }
+  const student = { password: 'TestPass1!', real_name: '林同学', student_number: '20250123', nickname: '小林' };
+
+  it('activates once, preserves a private sponsor trail and prevents identity rewrites', async () => {
+    const token = await sponsor();
+    const admin = await user('reviewer', 'reviewer', 'admin');
+    const mod = await user('mod', 'mod', 'moderator');
+    const { code } = await issue(token);
+    const body = { ...student, invitation_code: code, role: 'admin' };
+    expect(await (await post('/invitations/check', '', body)).json()).toEqual({ account_type: 'student', peer: true });
+    const response = await post('/register', '', body);
+    expect(response.status).toBe(201);
+    const { item } = await response.json() as { item: { id: string } };
+    expect(item).toMatchObject({ status: 'active', role: 'member', is_teacher: false });
+    expect((await post('/register', '', body)).status).toBe(400);
+    expect((await post('/login', '', { username: student.student_number, password: student.password })).status).toBe(200);
+    expect(await (await get('/peer-invitations', token)).json()).toEqual({ eligible: true, items: [] });
+    const detail = '/admin/users/' + item.id;
+    expect(await (await get(detail, admin)).json()).toMatchObject({ invitation: { created_by: 'peer', is_peer: 1, review_reason: null } });
+    expect(await (await get('/admin/users/peer', admin)).json()).toMatchObject({ referrals: [{ id: item.id }] });
+    expect(await (await get(detail, mod)).json()).toMatchObject({ user: { student_number: null }, invitation: null });
+    expect(await (await get('/admin/users?query=' + student.student_number, mod)).json()).toMatchObject({ total: 0 });
+    expect((await get(detail, token)).status).toBe(403);
+    expect((await app.request('/api/v1/users/peer', { method: 'PATCH', headers: { ...cookie(token), ...json({}) },
+      body: JSON.stringify({ real_name: '化名' }) }, env)).status).toBe(403);
+  });
+
+  it('holds ambiguous names for explicit review and blocks generic status changes', async () => {
+    const token = await sponsor();
+    const admin = await user('reviewer', 'reviewer', 'admin');
+    const { code } = await issue(token);
+    const result = await post('/register', '', { ...student, real_name: '测试用户', invitation_code: code });
+    const { item } = await result.json() as { item: { id: string; status: string } };
+    expect(item.status).toBe('pending');
+    const path = '/users/' + item.id;
+    expect((await post(path + '/status', admin, { status: 'active' })).status).toBe(403);
+    expect((await post(path + '/activate', admin)).status).toBe(400);
+    expect((await post(path + '/activate', admin, { identity_checked: true })).status).toBe(200);
+    expect(await (await get('/admin' + path, admin)).json()).toMatchObject({
+      invitation: { review_reason: '已有同名账号', reviewer_name: '测试用户' }
+    });
+  });
+
+  it('enforces personal ownership, withdrawal, limits, sponsor status and site closure', async () => {
+    const token = await sponsor();
+    const other = await user('other', 'other', 'member');
+    expect((await post('/peer-invitations', other)).status).toBe(403);
+    const link = await issue(token);
+    const revoke = '/peer-invitations/' + link.id + '/revoke';
+    expect((await post(revoke, other)).status).toBe(404);
+    expect((await post(revoke, token)).status).toBe(200);
+    expect((await post('/invitations/check', '', { invitation_code: link.code })).status).toBe(400);
+    const next = await issue(token);
+    await issue(token);
+    expect((await post('/peer-invitations', token)).status).toBe(403);
+    await env.DB.prepare("UPDATE users SET status = 'muted' WHERE id = 'peer'").run();
+    expect((await post('/invitations/check', '', { invitation_code: next.code })).status).toBe(400);
+    await env.DB.prepare("UPDATE app_settings SET value = 'false' WHERE key = 'registration_enabled'").run();
+    expect((await post('/register', '', { ...student, invitation_code: next.code })).status).toBe(403);
+  });
+});
+
+describe('shared staff links', () => {
+  const post = (path: string, token: string, body: object) => app.request('/api/v1' + path, {
+    method: 'POST', headers: { ...cookie(token), ...json({}) }, body: JSON.stringify(body)
+  }, env);
+  const signUp = (code: string, number: number) => post('/register', '', {
+    invitation_code: code, real_name: '周同学', student_number: String(number), nickname: '周末', password: 'TestPass1!'
+  });
+  it('reserves the last seat once, keeps every registration and preserves review permissions', async () => {
+    const owner = await user('owner-shared', 'owner-shared', 'owner');
+    const admin = await user('admin-shared', 'admin-shared', 'admin');
+    const invite = await post('/invitations', owner, { max_uses: 2, label: '值班', role: 'admin', ttl_hours: 3 });
+    const { item } = await invite.json() as { item: { id: string; code: string } };
+    const first = await signUp(item.code, 20250123);
+    expect(first.status).toBe(201);
+    const { item: applicant } = await first.json() as { item: { id: string } };
+    expect(applicant).toMatchObject({ status: 'pending', role: 'admin' });
+    expect((await signUp(item.code, 20250123)).status).toBe(400);
+    const responses = await Promise.all([signUp(item.code, 20250124), signUp(item.code, 20250125)]);
+    expect(responses.map(r => r.status).sort()).toEqual([201, 400]);
+    const usage = '/api/v1/invitations/' + item.id + '/uses';
+    expect((await app.request(usage, { headers: cookie(admin) }, env)).status).toBe(403);
+    const rows = await app.request(usage, { headers: cookie(owner) }, env);
+    expect((await rows.json() as { items: unknown[] }).items).toHaveLength(2);
+    const detail = await app.request('/api/v1/admin/users/' + applicant.id, { headers: cookie(owner) }, env);
+    expect(await detail.json()).toMatchObject({ invitation: { created_by: 'owner-shared', label: '值班' } });
+    expect((await post('/users/' + applicant.id + '/activate', admin, {})).status).toBe(403);
+    expect((await post('/users/' + applicant.id + '/activate', owner, {})).status).toBe(200);
+    expect((await post('/invitations/check', '', { invitation_code: item.code })).status).toBe(400);
+  });
+
+  it('limits input and revokes only remaining seats', async () => {
+    const admin = await user('shared', 'shared', 'admin');
+    for (const invalid of [{ max_uses: 0 }, { max_uses: 501 }, { max_uses: 1.1 }, { ttl_hours: 721 }, { label: '字'.repeat(41) }]) {
+      expect((await post('/invitations', admin, invalid)).status).toBe(400);
+    }
+    const issued = await post('/invitations', admin, { max_uses: 35, ttl_hours: 1 });
+    const { item } = await issued.json() as { item: { id: string; code: string } };
+    expect((await signUp(item.code, 20250123)).status).toBe(201);
+    expect((await post('/invitations/' + item.id + '/revoke', admin, {})).status).toBe(200);
+    expect((await signUp(item.code, 20250124)).status).toBe(400);
+    const list = await app.request('/api/v1/invitations', { headers: cookie(admin) }, env);
+    expect(await list.json()).toMatchObject({ items: [{ max_uses: 35, used_count: 1, revoked_at: expect.any(String) }] });
   });
 });

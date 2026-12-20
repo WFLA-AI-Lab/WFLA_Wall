@@ -34,7 +34,7 @@ interface OverviewData {
 
 const ROLE_LABEL: Record<string, string> = { owner: '负责人', admin: '管理员', moderator: '监管者', member: '成员' };
 const ACTION_LABEL: Record<string, string> = {
-  'user.create': '创建账号', 'user.activate': '激活账号', 'user.role_change': '变更角色', 'user.status_change': '变更状态',
+  'user.identity_update': '更正实名资料', 'user.create': '创建账号', 'user.activate': '激活账号', 'user.role_change': '变更角色', 'user.status_change': '变更状态',
   'user.password_reset': '重置密码', 'user.sessions_revoke': '撤销会话', 'user.note_create': '添加备注',
   'invitation.create': '生成邀请码', 'invitation.revoke': '吊销邀请码', 'report.resolve': '处理举报', 'report.reject': '驳回举报',
   'report.assign': '分配举报', 'thread.status_change': '变更话题状态', 'thread.delete': '删除动态', 'post.status_change': '变更回复状态', 'post.edit': '编辑回复', 'post.delete': '删除评论',
@@ -47,7 +47,7 @@ const NAV: { id: AdminSection; label: string; ownerOnly?: boolean; icon: ReactNo
   { id: 'users', label: '账号', icon: <><circle cx="12" cy="8" r="4" /><path d="M4.5 21a7.5 7.5 0 0 1 15 0" /></> },
   { id: 'content', label: '内容', icon: <><path d="M5 5h14v14H5z" /><path d="M8 9h8M8 13h8M8 17h5" /></> },
   { id: 'reports', label: '举报', icon: <><path d="M12 3 2.5 20h19L12 3Z" /><path d="M12 9v5M12 17.3v.2" /></> },
-  { id: 'invitations', label: '邀请码', icon: <><path d="M4 8h16v8H4z" /><circle cx="8" cy="12" r="2" /><path d="M13 10h4M13 14h4" /></> },
+  { id: 'invitations', label: '邀请链接', icon: <><path d="M4 8h16v8H4z" /><circle cx="8" cy="12" r="2" /><path d="M13 10h4M13 14h4" /></> },
   { id: 'announcements', label: '公告与板块', icon: <><path d="M4 12 19 5v14L4 12Z" /><path d="m7 13 1.6 6h3L10 12" /></> },
   { id: 'risks', label: '自动监管', icon: <><circle cx='12' cy='12' r='8' /><path d='M12 4v4M12 16v4M4 12h4M16 12h4' /></> },
   { id: 'audit', label: '审计日志', icon: <><path d="M6 3h12v18H6z" /><path d="M9 8h6M9 12h6M9 16h4" /></> },
@@ -188,7 +188,7 @@ export default function AdminConsole({ me, site, initialTab = 'overview', onExit
           <Stat label="话题" value={overview.content.threads} note={`${overview.content.replies} 条回复`} tone="violet" />
           <Stat label="待处理举报" value={overview.moderation.open + overview.moderation.in_review} note={`累计 ${overview.moderation.reports} 条`} tone={overview.moderation.open + overview.moderation.in_review ? 'red' : 'green'} />
           <Stat label="累计浏览" value={overview.content.views} note={`${overview.content.posts} 条回复内容`} tone="cyan" />
-          <Stat label="可用邀请码" value={overview.invitations.unused} note={`${overview.invitations.used} 个已使用`} tone="green" />
+          <Stat label="可用邀请链接" value={overview.invitations.unused} note={`${overview.invitations.used} 个已用完`} tone="green" />
         </section>
         <section className="adm-dashboard-grid">
           <article className="adm-card adm-chart-card">

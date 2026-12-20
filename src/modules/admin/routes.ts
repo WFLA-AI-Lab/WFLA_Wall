@@ -8,7 +8,7 @@ import { insertAudit } from '../moderation/audit';
 
 const RANK = ROLE_RANK;
 const AUDIT_ACTIONS = new Set([
-  'user.create', 'user.activate', 'user.role_change', 'user.status_change',
+  'user.create', 'user.identity_update', 'user.activate', 'user.role_change', 'user.status_change',
   'user.password_reset', 'user.sessions_revoke', 'user.note_create',
   'invitation.create', 'invitation.register', 'invitation.revoke', 'report.resolve', 'report.reject',
   'report.assign', 'thread.status_change', 'thread.delete', 'post.status_change', 'post.edit', 'post.delete',
@@ -96,7 +96,7 @@ adminRoutes.get('/admin/overview', async c => {
     `).first<Record<string, number | null>>(),
     c.env.DB.prepare(`
       SELECT COUNT(*) AS total,
-        SUM(CASE WHEN used_by IS NULL AND (expires_at IS NULL OR expires_at > ?) THEN 1 ELSE 0 END) AS unused,
+        SUM(CASE WHEN used_by IS NULL AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) THEN 1 ELSE 0 END) AS unused,
         SUM(CASE WHEN used_by IS NULL AND expires_at <= ? THEN 1 ELSE 0 END) AS expired,
         SUM(CASE WHEN used_by IS NOT NULL THEN 1 ELSE 0 END) AS used
       FROM invitations
@@ -166,7 +166,8 @@ adminRoutes.get('/admin/overview', async c => {
 });
 
 adminRoutes.get('/admin/users', async c => {
-  await requireModerator(c);
+  const viewer = await requireModerator(c);
+  const numberColumn = viewer.role === 'moderator' ? 'NULL' : 'u.student_number';
   const query = (c.req.query('query') ?? '').trim().slice(0, 80);
   const role = c.req.query('role') ?? '';
   const status = c.req.query('status') ?? '';
@@ -178,13 +179,13 @@ adminRoutes.get('/admin/users', async c => {
   const offset = boundedInteger(c.req.query('offset'), 0, 0, 100000);
   const pattern = `%${query}%`;
   const rows = await c.env.DB.prepare(`
-    SELECT u.id, u.username, u.student_number, u.is_teacher, u.real_name, u.enrollment_year, u.role, u.status, u.created_at, u.updated_at,
+    SELECT u.id, u.username, ${numberColumn} AS student_number, u.is_teacher, u.real_name, u.enrollment_year, u.role, u.status, u.created_at, u.updated_at,
       (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS session_count,
       (SELECT COUNT(*) FROM threads t WHERE t.author_id = u.id AND t.status != 'deleted') AS thread_count,
       (SELECT COUNT(*) FROM posts p WHERE p.author_id = u.id AND p.status != 'deleted') AS post_count,
       (SELECT GROUP_CONCAT(DISTINCT o.provider) FROM oauth_accounts o WHERE o.user_id = u.id) AS oauth_providers
     FROM users u
-    WHERE (? = '' OR u.username LIKE ? OR u.student_number LIKE ? OR u.real_name LIKE ?)
+    WHERE (? = '' OR u.username LIKE ? OR ${numberColumn} LIKE ? OR u.real_name LIKE ?)
       AND (? = '' OR u.role = ?) AND (? = '' OR u.status = ?)
     ORDER BY CASE u.status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,
              CASE u.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'moderator' THEN 2 ELSE 3 END,
@@ -193,24 +194,38 @@ adminRoutes.get('/admin/users', async c => {
   `).bind(nowIso(), query, pattern, pattern, pattern, role, role, status, status, limit, offset).all();
   const total = await c.env.DB.prepare(`
     SELECT COUNT(*) AS total FROM users u
-    WHERE (? = '' OR u.username LIKE ? OR u.student_number LIKE ? OR u.real_name LIKE ?)
+    WHERE (? = '' OR u.username LIKE ? OR ${numberColumn} LIKE ? OR u.real_name LIKE ?)
       AND (? = '' OR u.role = ?) AND (? = '' OR u.status = ?)
   `).bind(query, pattern, pattern, pattern, role, role, status, status).first<{ total: number }>();
   return c.json({ items: rows.results ?? [], total: Number(total?.total ?? 0), limit, offset });
 });
 
 adminRoutes.get('/admin/users/:id', async c => {
-  await requireModerator(c);
+  const viewer = await requireModerator(c);
+  const canReview = viewer.role !== 'moderator';
   const id = c.req.param('id');
   const [user, oauth, notes, sanctions, counts] = await Promise.all([
-    c.env.DB.prepare('SELECT id, username, student_number, is_teacher, real_name, enrollment_year, role, status, created_at, updated_at FROM users WHERE id = ?').bind(id).first(),
+    c.env.DB.prepare(`SELECT id, username, ${canReview ? 'student_number' : 'NULL'} AS student_number, is_teacher, real_name, enrollment_year, role, status, created_at, updated_at FROM users WHERE id = ?`).bind(id).first(),
     c.env.DB.prepare('SELECT provider, email, linked_at FROM oauth_accounts WHERE user_id = ? ORDER BY linked_at').bind(id).all(),
     c.env.DB.prepare('SELECT n.id, n.body, n.created_at, a.real_name AS author_real_name FROM user_notes n LEFT JOIN users a ON a.id = n.author_id WHERE n.user_id = ? ORDER BY n.created_at DESC LIMIT 50').bind(id).all(),
     c.env.DB.prepare('SELECT s.id, s.action, s.reason, s.expires_at, s.created_at, a.real_name AS actor_real_name FROM sanctions s LEFT JOIN users a ON a.id = s.actor_id WHERE s.user_id = ? ORDER BY s.created_at DESC LIMIT 50').bind(id).all(),
     c.env.DB.prepare('SELECT (SELECT COUNT(*) FROM sessions WHERE user_id = ? AND expires_at > ?) AS sessions, (SELECT COUNT(*) FROM threads WHERE author_id = ? AND status != \'deleted\') AS threads, (SELECT COUNT(*) FROM posts WHERE author_id = ? AND status != \'deleted\') AS posts').bind(id, nowIso(), id, id).first()
   ]);
   if (!user) throw notFound('用户不存在');
-  return c.json({ user, oauth_accounts: oauth.results ?? [], notes: notes.results ?? [], sanctions: sanctions.results ?? [], counts: counts ?? {} });
+  const invitation = canReview ? await c.env.DB.prepare(
+    `SELECT i.created_by, i.is_peer, i.created_at, i.review_reason, i.label, sponsor.real_name AS sponsor_name,
+        sponsor.username AS sponsor_username, sponsor.status AS sponsor_status,
+        reviewer.real_name AS reviewer_name, a.created_at AS reviewed_at
+       FROM invitation_uses r JOIN invitations i ON i.id = r.invitation_id LEFT JOIN users sponsor ON sponsor.id = i.created_by
+       LEFT JOIN audit_logs a ON a.target_id = r.user_id AND a.action = 'user.activate'
+       LEFT JOIN users reviewer ON reviewer.id = a.actor_id
+      WHERE r.user_id = ? ORDER BY a.created_at DESC LIMIT 1`
+  ).bind(id).first() : null;
+  const referrals = canReview ? await c.env.DB.prepare(
+    `SELECT u.id, u.real_name, u.username, u.created_at FROM invitations i JOIN users u ON u.id = i.used_by
+      WHERE i.created_by = ? AND i.is_peer = 1 ORDER BY u.created_at DESC LIMIT 50`
+  ).bind(id).all() : null;
+  return c.json({ user, invitation, referrals: referrals?.results ?? [], oauth_accounts: oauth.results ?? [], notes: notes.results ?? [], sanctions: sanctions.results ?? [], counts: counts ?? {} });
 });
 
 adminRoutes.post('/admin/users/:id/notes', async c => {

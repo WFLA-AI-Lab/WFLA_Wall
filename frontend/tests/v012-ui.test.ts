@@ -83,6 +83,20 @@ describe('v0.12 invitation onboarding', () => {
       }
     });
   }
+  it('distinguishes a peer link from a pending staff application', () => {
+    const context = forum();
+    context.forms.invitationCheck = { code, accountType: 'student', peer: true };
+    const html = renderToStaticMarkup(createElement(Registration, { forum: context }));
+    expect(html).toContain('注册并加入');
+    expect(html).toContain('社区成员可见真名与昵称');
+    expect(html).not.toContain('等待审核');
+    const receipt = renderToStaticMarkup(createElement(RegistrationReceipt, {
+      loginName: '20250122', isTeacher: false, activated: true, onContinue() {}
+    }));
+    expect(receipt).toContain('账号已激活');
+    expect(receipt).not.toContain('20250122');
+  });
+
   it('does not reuse an old invitation identity while validating another code', () => {
     const context = forum();
     context.forms.invitationCheck = { code: 'b'.repeat(32), accountType: 'teacher' };

@@ -9,7 +9,7 @@
 上海市世外中学校园论坛 —— 一个**可扩展、可监管、可交接**的校园社区平台，
 自托管（Node.js + SQLite），通过内网穿透提供公网访问。
 
-Current version: **v0.13.0** ｜ API: **v1** ｜ DB schema: **18** ｜ Skin contract: **5**
+Current version: **v0.14.0** ｜ API: **v1** ｜ DB schema: **20** ｜ Skin contract: **5**
 
 ---
 
@@ -17,13 +17,14 @@ Current version: **v0.13.0** ｜ API: **v1** ｜ DB schema: **18** ｜ Skin cont
 
 ### 核心特性
 
-- **邀请制注册**：学生凭邀请码、真实姓名、八位学号和昵称注册；学号作为登录凭证但不公开展示，注册后为 `pending`，必须由有权限的管理员在后台**手动激活**。
+- **同学邀请**。已激活且有学号的学生在「我的」生成链接，私发给一位认识的同学。每 24 小时最多生成 3 条，48 小时有效。受邀人提交姓名、学号、昵称和密码后通常直接登录，异常申请转人工审核。
+- **后台邀请**。管理员可配置人数上限、权限、有效期和内部备注，查看每次注册并停用剩余名额。后台邀请均须人工审核。
 - **分级邀请权限**：owner 可发管理员邀请码，admin/owner 可发监管者、普通成员或教师邀请码。教师邀请码免填学号，提交后会显示用于登录的用户名；教师和学生注册时均可跳过头像上传。
 - **多种登录方式**：内部账号密码、GitHub OAuth、Microsoft OAuth（第三方身份需先绑定到论坛账号）。
 - **游客可浏览**公开内容；发帖、举报、通知等需要登录。
 - **校园动态**支持最新、热门和待回复视图，热门和待回复基于已加载的帖子。打开动态后返回可恢复列表位置，按 `/` 可搜索。
 - **皮肤偏好跨设备同步**。登录用户可在设置页切换界面并同步到账号，游客使用 X 风格界面。
-- **不允许匿名发帖**：每位用户在其个人主页与所有帖子中都公开显示**真实中文姓名与入学届别**，管理员可随时查看完整身份。
+- **实名发帖**。社区成员看到昵称与真实姓名。管理员和负责人可核查学号与邀请关系。系统未接入学校名册，链接可能被转发，注册记录不能单独证明实际操作人的身份。
 - **独立管理后台**：管理员可查看可视化概览、管理账号与内容、处理举报、发放邀请码、发布公告并审计敏感操作；owner 可在线配置皮肤、注册策略与 OAuth。
 - 监管由教师、AI Lab 与 Computerization 信息化社负责人共同负责（最终名单待定）。
 - 所有敏感操作均记录**审计日志**；权限模型默认拒绝。
@@ -131,9 +132,9 @@ Windows 服务器上推荐使用仓库内的一键脚本：`scripts/一键配置
 版本号唯一来源是 `src/version.ts`：
 
 ```ts
-APP_VERSION        = '0.13.0'  // 应用版本
+APP_VERSION        = '0.14.0'  // 应用版本
 API_VERSION        = 'v1'      // HTTP 契约版本
-SCHEMA_VERSION = 18        // 数据库结构版本（= 最高迁移序号）
+SCHEMA_VERSION = 20        // 数据库结构版本（= 最高迁移序号）
 SKIN_CONTRACT_VERSION = 5      // 前端皮肤契约版本
 ```
 
@@ -155,11 +156,11 @@ npm --prefix frontend run build
 
 - 会话 Cookie：`HttpOnly`；生产环境 `Secure + SameSite=Strict`，本地开发自动降级便于联调。
 - 服务端只存会话哈希，支持随时撤销。
-- 登录按 IP 限流；邀请码一次性、可过期；OAuth 使用一次性 state 防 CSRF。
+- 登录按 IP 限流；邀请链接有人数上限和有效期；OAuth 使用一次性 state 防 CSRF。
 - 所有输入经 Zod 校验；正文 HTML 服务端白名单净化后再存储。
 - 敏感操作全部写审计日志；权限模型默认拒绝。
 - OAuth Secret 与 owner 密码**永不回显**；密钥、数据库、证书、私有部署教程均被排除在版本控制之外。
-- **真实姓名与入学届别公开，无匿名发帖**，管理员可追溯任何一次发布行为。
+- 账号实名资料由管理员核实更正，用户可自行调整昵称与头像。
 
 ### 部署要点
 
@@ -179,12 +180,8 @@ self-hosted (Node.js + SQLite) with tunnel-based public access, built around
 
 ### Highlights
 
-- **Invite-only registration** — one-time codes with optional expiry and a target role
-  (`member`, `moderator`, or `admin`); every new account is `pending` and must be
-  **manually activated by an eligible admin**. Owners can issue admin invites.
-  Admins can issue moderator, student member, and teacher member invites. Teachers
-  register without a student number and sign in with the generated username.
-  Avatar upload is optional for students and teachers.
+- **Peer links** let active students with a school number invite one person per link. Each link expires in 48 hours. Students can create three links per rolling 24 hours. Routine applicants sign in immediately. Flagged applications need staff review.
+- **Staff links** support capacity, role, expiry, private labels and a list of registrations. Staff approval is required. Only owners may invite administrators.
 - **Multiple sign-in methods** — internal username/password, GitHub OAuth and
   Microsoft OAuth (third-party identities must be linked to a forum account first).
 - **Guests can browse** public content; posting, reporting and notifications need an account.
@@ -194,8 +191,7 @@ self-hosted (Node.js + SQLite) with tunnel-based public access, built around
   always use the X skin until they sign in.
 - **Standalone admin console** — visual overview, account/content moderation,
   reports, invitations, announcements, audit trail, and owner-only runtime settings.
-- **No anonymous posting** — every user's real Chinese name and enrolment year
-  are shown on their profile and on every post; admins can trace any action.
+- Members see nicknames and real names. Administrators and owners can check student numbers and invitation history. An invitation records an account relationship. The system has no connection to a school roster.
 - Moderation is jointly responsible to teachers, AI Lab and the Computerization
   society leads (final roster TBD).
 - Every sensitive action is written to an **audit log**; permissions are
@@ -307,9 +303,9 @@ See [`docs/FRONTEND_SKIN_GUIDE.md`](docs/FRONTEND_SKIN_GUIDE.md) (Chinese).
 Single source of truth is `src/version.ts`:
 
 ```ts
-APP_VERSION           = '0.13.0'
+APP_VERSION           = '0.14.0'
 API_VERSION           = 'v1'
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 20
 SKIN_CONTRACT_VERSION = 5
 ```
 
@@ -331,7 +327,7 @@ npm --prefix frontend run build
 - Session cookie is `HttpOnly`; production uses `Secure + SameSite=Strict`
   (local development relaxes it for convenience).
 - The server stores only session **hashes**; sessions can be revoked instantly.
-- Login is rate-limited per IP; invitation codes are one-time and expirable;
+- Login is rate-limited per IP; invitation links have capacity and expiry limits;
   OAuth flows use one-time `state` for CSRF protection.
 - All input is validated with Zod; rendered HTML is server-sanitised with a
   whitelist before storage.
@@ -340,8 +336,7 @@ npm --prefix frontend run build
 - OAuth secrets and the owner password are never echoed back; `.env`, SQLite
   files, certificates and private deployment guides are excluded from version
   control.
-- **Real names and enrolment years are public; no anonymous posting** — any
-  published item can be traced to its author.
+- Members may edit nicknames and avatars. Corrections to identity records require an administrator.
 
 ### Deployment notes
 
